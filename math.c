@@ -179,19 +179,34 @@ static double to_number(Value input, Value primitive_key) {
   return zxv_as_number(input);
 }
 
+/* Math.random ignores both the receiver and all supplied arguments. Seed
+ * the realm's generator only when the method is actually invoked. */
 static ZxRandom random_state;
+static int seeded;
 
-enum { M_MIN = ZIRAN_POW + 1, M_MAX, M_HYPOT, M_RANDOM };
+static Value random_method(Value context, Value args) {
+  (void)context;
+  (void)args;
+  if (!seeded) {
+    Value entropy = zxv_random_id();
+    uint64_t seed = 0;
+    for (int i = 0; i < 16; i++) {
+      seed = seed * 31 + (unsigned)zx_char_code(entropy, i);
+    }
+    zx_random_seed(&random_state, seed);
+    seeded = 1;
+  }
+  return zx(zx_random_unit(&random_state));
+}
 
 static Value numeric_method(Value context, Value args) {
   unsigned operation = (unsigned)zx_number(zx_get(context, 0));
   Value key = zx_get(context, 1);
   size_t count = (size_t)zx_length(args);
-  if (operation == M_RANDOM) {
-    return zx(zx_random_unit(&random_state));
-  }
-  if (operation >= M_MIN) {
-    double result = operation == M_MIN ? INFINITY : operation == M_MAX ? -INFINITY : 0;
+  if (operation >= ZIRAN_MINIMUM) {
+    double result = operation == ZIRAN_MINIMUM   ? INFINITY
+                    : operation == ZIRAN_MAXIMUM ? -INFINITY
+                                                 : 0;
     for (size_t i = 0; i < count; i++) {
       double value = to_number(zx_get(args, i), key);
       result = ziran_scalar(operation, result, value);
@@ -199,8 +214,9 @@ static Value numeric_method(Value context, Value args) {
     return zx(result);
   }
   double x = count ? to_number(zx_get(args, 0), key) : NAN;
-  double y =
-      operation >= ZIRAN_ATAN2 && count > 1 ? to_number(zx_get(args, 1), key) : NAN;
+  double y = ziran_scalar_arity(operation) == 2 && count > 1
+                 ? to_number(zx_get(args, 1), key)
+                 : NAN;
   if (operation == ZIRAN_POW && (isnan(y) || ((x == 1 || x == -1) && isinf(y)))) {
     return zx(NAN);
   }
@@ -220,19 +236,17 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
   }
   Value math = math_namespace;
   static const char *const names[] = {
-      "abs",      "acos",  "acosh", "asin",  "asinh", "atan",  "atanh", "cbrt",
-      "ceil",     "clz32", "cos",   "cosh",  "exp",   "expm1", "floor", "fround",
-      "f16round", "log",   "log10", "log1p", "log2",  "round", "sign",  "sin",
-      "sinh",     "sqrt",  "tan",   "tanh",  "trunc", "atan2", "imul",  "pow",
-      "min",      "max",   "hypot", "random"};
+      "abs",   "acos",   "acosh",    "asin", "asinh", "atan",  "atanh",
+      "cbrt",  "ceil",   "clz32",    "cos",  "cosh",  "exp",   "expm1",
+      "floor", "fround", "f16round", "log",  "log10", "log1p", "log2",
+      "round", "sign",   "sin",      "sinh", "sqrt",  "tan",   "tanh",
+      "trunc", "atan2",  "imul",     "pow",  "min",   "max",   "hypot"};
   for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
     Value context = zx_list(i, primitiveKey);
-    define_method(math, names[i],
-                  i == M_RANDOM      ? 0
-                  : i >= ZIRAN_ATAN2 ? 2
-                                     : 1,
+    define_method(math, names[i], ziran_scalar_arity(i),
                   zxv_bind(numeric_method, context));
   }
+  define_method(math, "random", 0, zxv_bind(random_method, zx_undefined()));
   define_method(math, "sumPrecise", 1, createSumPrecise(iteratorKey));
   static const char *const constants[] = {"E",     "LN10", "LN2",     "LOG10E",
                                           "LOG2E", "PI",   "SQRT1_2", "SQRT2"};
@@ -243,12 +257,6 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
     zxv_define_property(math, zx(constants[i]), zx_props("value", values[i]));
   }
   zxv_define_property(math, tagKey, zx_props("value", "Math", "configurable", 1));
-  Value entropy = zxv_random_id();
-  uint64_t seed = 0;
-  for (int i = 0; i < 16; i++) {
-    seed = seed * 31 + (unsigned)zx_char_code(entropy, i);
-  }
-  zx_random_seed(&random_state, seed);
   installed = 1;
 }
 

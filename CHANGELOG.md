@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Give `Math.random` its own callback and seed its generator on first use.
+  Other Math methods no longer require host entropy at installation.
+
 - Install Object.fromEntries, Object.hasOwn and Object.is once per realm.
   Share conversion order, iterator close and method metadata with Math.
 - Own ECMAScript Math namespaces, constants, descriptors, argument conversions,

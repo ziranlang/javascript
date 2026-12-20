@@ -9,50 +9,7 @@
 #include "../math/random.h"
 #include "../math/decimal.h"
 
-/* This is ECMAScript policy, above the value-free numeric core. The realm
- * supplies its iterator key; this module neither creates a second Symbol
- * registry nor imports a host Math implementation. */
-static int object(Value value) {
-  int type = zxv_value_type(value);
-  if (type == ZXV_ARRAY || type == ZXV_OBJECT || type == ZXV_FUNCTION ||
-      type == ZXV_TABLE || type == ZXV_PROMISE) {
-    return 1;
-  }
-  if (type == ZXV_USERDATA) {
-    Value name = zxv_userdata_class(value);
-    return !zx_equal(name, "Symbol") && !zx_equal(name, "BigInt");
-  }
-  return 0;
-}
-
-static void type_error(const char *message) {
-  zxv_throw(zxv_type_error(zx(message)));
-}
-
-static Value invoke(Value method, Value receiver) {
-  if (zxv_value_type(method) != ZXV_FUNCTION) {
-    type_error("iterator method is not callable");
-  }
-  return zxv_call_receiver(method, receiver, zx_array());
-}
-
-static Value close_iterator(Value iterator, Value unused) {
-  (void)unused;
-  Value finish = zx_get(iterator, "return");
-  if (!zxv_same(finish, zx_undefined()) && !zxv_same(finish, zx_null())) {
-    Value result = invoke(finish, iterator);
-    if (!object(result)) {
-      type_error("iterator return must return an object");
-    }
-  }
-  return zx_undefined();
-}
-
-static void close_and_throw(Value iterator, Value error) {
-  /* IteratorClose preserves the original throw even if return fails. */
-  zxv_protect(zxv_bind(close_iterator, iterator));
-  zxv_throw(error);
-}
+#include "common.h"
 
 static Value sum_iterator(Value iterator, Value next, uint64_t count) {
   ZiranSum sum;
@@ -196,35 +153,7 @@ static double string_number(Value input) {
 
 /* ToPrimitive ordering and primitive conversion are adapter policy. */
 static double to_number(Value input, Value primitive_key) {
-  if (object(input)) {
-    Value exotic = zxv_get(input, primitive_key);
-    if (!zxv_same(exotic, zx_null()) && !zxv_same(exotic, zx_undefined())) {
-      if (zxv_value_type(exotic) != ZXV_FUNCTION) {
-        type_error("Symbol.toPrimitive is not callable");
-      }
-      input = zxv_call_receiver(exotic, input, zx_list("number"));
-      if (object(input)) {
-        type_error("Cannot convert object to primitive value");
-      }
-    } else {
-      Value receiver = input;
-      int converted = 0;
-      for (int i = 0; i < 2; i++) {
-        Value method = zx_get(receiver, i ? "toString" : "valueOf");
-        if (zxv_value_type(method) == ZXV_FUNCTION) {
-          Value result = zxv_call_receiver(method, receiver, zx_array());
-          if (!object(result)) {
-            input = result;
-            converted = 1;
-            break;
-          }
-        }
-      }
-      if (!converted) {
-        type_error("Cannot convert object to primitive value");
-      }
-    }
-  }
+  input = to_primitive(input, primitive_key, 0);
   int kind = zxv_value_type(input);
   if (kind == ZXV_UNDEFINED) {
     return NAN;
@@ -276,14 +205,6 @@ static Value numeric_method(Value context, Value args) {
     return zx(NAN);
   }
   return zx(ziran_scalar(operation, x, y));
-}
-
-static void define_method(Value math, const char *name, int length, Value function) {
-  zxv_define_property(function, zx("name"), zx_props("value", name, "configurable", 1));
-  zxv_define_property(function, zx("length"),
-                      zx_props("value", length, "configurable", 1));
-  zxv_define_property(math, zx(name),
-                      zx_props("value", function, "writable", 1, "configurable", 1));
 }
 
 static int installed;

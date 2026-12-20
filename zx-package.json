@@ -7,6 +7,10 @@
     "ziran/math": "4ce3fc9de6811a1048a47fe9abdc57c35a894d69"
   },
   "entries": {
+    "object": {
+      "source": "object.c",
+      "kind": "library"
+    },
     "math": {
       "source": "math.c",
       "kind": "library"

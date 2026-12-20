@@ -1,6 +1,17 @@
 # ECMAScript compatibility for ZX
 
-Portable ECMAScript Math behavior for ZX applications.
+Portable ECMAScript Object and Math behavior for ZX applications.
+
+`ziran/javascript/object` installs `Object.fromEntries`, `Object.hasOwn` and
+`Object.is` once per realm. The frontend supplies the realm constructor,
+original descriptor lookup and well-known symbols. Methods are writable,
+configurable and non-enumerable. `common.h` shares the Math adapter's
+conversion hooks, explicit receiver calls and iterator cleanup. The port
+reuses the BSD-3-Clause ZX runtime at `8c998634` and this package at `9289759`.
+No external implementation is linked. Descriptor lookup, property definition,
+primitive text conversion and proxy machinery still depend on existing ZX
+compatibility operations. A failing iterator step does not close its own
+record. Failures while processing an entry close it and preserve the throw.
 
 `math.c` implements the `Math.sumPrecise` iterable adapter in portable C99.
 `createSumPrecise(iteratorKey)` returns a callable bound to the importing realm's

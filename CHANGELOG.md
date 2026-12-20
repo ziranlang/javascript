@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Install Object.fromEntries, Object.hasOwn and Object.is once per realm.
+  Share conversion order, iterator close and method metadata with Math.
 - Own ECMAScript Math namespaces, constants, descriptors, argument conversions,
   defaults, exceptional values and caller-owned random state in portable C99.
   Share scalar arithmetic, exact numeric parsing and accumulation with ziran/math.

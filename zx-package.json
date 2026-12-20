@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "name": "ziran/javascript",
+  "license": "BSD-3-Clause",
+  "description": "Portable ECMAScript compatibility policy for ZX programs.",
+  "dependencies": {
+    "ziran/math": "4ce3fc9de6811a1048a47fe9abdc57c35a894d69"
+  },
+  "entries": {
+    "math": {
+      "source": "math.c",
+      "kind": "library"
+    }
+  },
+  "assets": ["LICENSE"]
+}

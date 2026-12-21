@@ -1,6 +1,6 @@
 # ECMAScript compatibility for ZX
 
-Portable ECMAScript Object, Reflect and Math behavior for ZX applications.
+Portable ECMAScript Object, Reflect, Proxy and Math behavior for ZX applications.
 
 `ziran/javascript/date` prepares Date's millisecond clipping, UTC field
 normalization, ISO grammar and ISO output in portable C99. The value-free
@@ -89,6 +89,28 @@ behavioral reference is [ECMAScript Reflect](https://tc39.es/ecma262/multipage/r
 and [CreateListFromArrayLike](https://tc39.es/ecma262/multipage/abstract-operations.html#sec-createlistfromarraylike),
 reviewed 2026-12-21. Focused Node/native/web differentials live in the SDK at
 `tests/zx-image/js_reflect_cases.mjs`.
+
+`ziran/javascript/proxy` implements Proxy objects over the engine's
+delegating objects: `installProxy(operations, exoticNew, exoticState,
+toPrimitive)` receives the same strict operation table as Reflect plus the
+delegating-object constructor and state reader. Each proxy is a delegating
+object whose fourteen methods, in the ZX object-operation order, perform
+trap lookup (GetMethod), the trap call, every ECMAScript invariant check and
+revocation; a missing trap forwards the operation to the target through the
+strict operations. ProxyCreate takes [[Call]] and [[Construct]] from the
+target. The Proxy constructor is itself a delegating object whose ordinary
+properties live in a plain record, so a call without `new` is a TypeError and
+it has no `prototype`. IsArray looks through nested proxies and throws for a
+revoked one. `descriptor.h` holds the descriptor records shared with the
+descriptor family (ToPropertyDescriptor, completion, FromPropertyDescriptor and
+IsCompatiblePropertyDescriptor); `engine.h` holds the strict operation table,
+ToPropertyKey, SameValue and CreateListFromArrayLike for both adapters.
+
+Reuse review: behavior is extracted from the existing BSD-3-Clause ZX runtime
+(`proxy.h`, `reflection.h`); no external implementation is linked or copied.
+The behavioral reference is [ECMAScript Proxy object internal methods](https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-proxy-object-internal-methods-and-internal-slots),
+reviewed 2026-12-21. Focused differentials live in the SDK at
+`tests/zx-image/js_proxy_cases.mjs`.
 
 `math.c` implements the `Math.sumPrecise` iterable adapter in portable C99.
 `createSumPrecise(iteratorKey)` returns a callable bound to the importing realm's

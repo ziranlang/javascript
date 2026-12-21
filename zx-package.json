@@ -28,6 +28,10 @@
     "reflect": {
       "source": "reflect.c",
       "kind": "library"
+    },
+    "proxy": {
+      "source": "proxy.c",
+      "kind": "library"
     }
   },
   "assets": ["LICENSE"]

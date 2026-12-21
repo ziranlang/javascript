@@ -5,6 +5,10 @@
 - Own the Reflect namespace in portable C99 over strict engine object
   operations: metadata, argument validation, property keys, receivers,
   boolean results and argument lists. Math methods are no longer constructors.
+- Implement Proxy objects over the engine's delegating objects: trap
+  lookup, invariant checks, revocation, Proxy.revocable and the constructor.
+  Share descriptor records, ToPropertyKey, SameValue and argument lists
+  between the Reflect and Proxy adapters.
 
 - Prepare portable Date clipping, UTC normalization, counted ISO parsing and
   ISO output using the existing shared Gregorian and zone cores. Constructor,

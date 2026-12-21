@@ -9,34 +9,10 @@
 #include "common.h"
 #include "number.h"
 
-/* Order of the operations array the importing frontend supplies. */
-enum {
-  ENGINE_GET,
-  ENGINE_SET,
-  ENGINE_HAS,
-  ENGINE_OWN,
-  ENGINE_KEYS,
-  ENGINE_DEFINE,
-  ENGINE_DELETE,
-  ENGINE_PROTOTYPE,
-  ENGINE_SET_PROTOTYPE,
-  ENGINE_EXTENSIBLE,
-  ENGINE_PREVENT,
-  ENGINE_CALL,
-  ENGINE_CONSTRUCT,
-  ENGINE_IS_CONSTRUCTOR,
-  ENGINE_COUNT
-};
-
-/* CreateListFromArrayLike reads every index through [[Get]]. Bound the
- * argument list for sparse and synthetic lengths before any index read. */
-#define APPLIED_LIMIT 131072.0
+#include "engine.h"
 
 static int installed;
-static Value reflect_namespace, primitive_key;
-static Value engine_get, engine_set, engine_has, engine_own, engine_keys, engine_define,
-    engine_delete, engine_prototype, engine_set_prototype, engine_extensible,
-    engine_prevent, engine_call, engine_construct, engine_is_constructor;
+static Value reflect_namespace;
 
 static Value argument(Value args, int index) {
   return zx_get(args, index);
@@ -54,51 +30,8 @@ static Value target_object(Value args, const char *message) {
   return target;
 }
 
-/* ToPropertyKey: a symbol stays a symbol, every other primitive becomes
- * its string. Object keys convert with the string hint first. */
-static Value property_key(Value input) {
-  Value key = to_primitive(input, primitive_key, 1);
-  if (zxv_value_type(key) == ZXV_USERDATA &&
-      zx_equal(zxv_userdata_class(key), "Symbol")) {
-    return key;
-  }
-  return zx_text(key);
-}
-
 static Value result(Value outcome) {
   return zx_bool(zx_truth(outcome));
-}
-
-static int callable(Value value) {
-  return zxv_value_type(value) == ZXV_FUNCTION;
-}
-
-static int constructor(Value value) {
-  return zx_truth(zxv_call1(engine_is_constructor, value));
-}
-
-static double to_length(Value input) {
-  double length = to_number(input, primitive_key);
-  if (isnan(length) || length <= 0) {
-    return 0;
-  }
-  length = trunc(length);
-  return length > 9007199254740991.0 ? 9007199254740991.0 : length;
-}
-
-static Value argument_list(Value source) {
-  if (!object(source)) {
-    type_error("CreateListFromArrayLike called on non-object");
-  }
-  double length = to_length(zxv_call3(engine_get, source, zx("length"), source));
-  if (length > APPLIED_LIMIT) {
-    zxv_throw(zxv_range_error(zx("too many applied arguments")));
-  }
-  Value list = zx_array();
-  for (double index = 0; index < length; index++) {
-    zxv_append(list, zxv_call3(engine_get, source, number_text(index), source));
-  }
-  return list;
 }
 
 static Value reflect_apply(Value unused, Value args) {
@@ -107,7 +40,7 @@ static Value reflect_apply(Value unused, Value args) {
   if (!callable(target)) {
     type_error("Reflect.apply target is not callable");
   }
-  Value list = argument_list(argument(args, 2));
+  Value list = array_like_list(argument(args, 2), 0);
   return zxv_call3(engine_call, target, argument(args, 1), list);
 }
 
@@ -124,7 +57,7 @@ static Value reflect_construct(Value unused, Value args) {
       type_error("Reflect.construct newTarget is not a constructor");
     }
   }
-  Value list = argument_list(argument(args, 1));
+  Value list = array_like_list(argument(args, 1), 0);
   return zxv_call3(engine_construct, target, list, new_target);
 }
 
@@ -220,24 +153,7 @@ static void installReflect(Value operations, Value tagKey, Value primitiveKey) {
   if (installed) {
     return;
   }
-  if (zx_length(operations) != ENGINE_COUNT) {
-    type_error("Reflect requires the complete engine operation table");
-  }
-  engine_get = zx_get(operations, ENGINE_GET);
-  engine_set = zx_get(operations, ENGINE_SET);
-  engine_has = zx_get(operations, ENGINE_HAS);
-  engine_own = zx_get(operations, ENGINE_OWN);
-  engine_keys = zx_get(operations, ENGINE_KEYS);
-  engine_define = zx_get(operations, ENGINE_DEFINE);
-  engine_delete = zx_get(operations, ENGINE_DELETE);
-  engine_prototype = zx_get(operations, ENGINE_PROTOTYPE);
-  engine_set_prototype = zx_get(operations, ENGINE_SET_PROTOTYPE);
-  engine_extensible = zx_get(operations, ENGINE_EXTENSIBLE);
-  engine_prevent = zx_get(operations, ENGINE_PREVENT);
-  engine_call = zx_get(operations, ENGINE_CALL);
-  engine_construct = zx_get(operations, ENGINE_CONSTRUCT);
-  engine_is_constructor = zx_get(operations, ENGINE_IS_CONSTRUCTOR);
-  primitive_key = primitiveKey;
+  engine_install(operations, primitiveKey);
   Value reflect = reflect_namespace;
   Value none = zx_undefined();
   define_method(reflect, "defineProperty", 3, zxv_bind_method(reflect_define, none));

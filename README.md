@@ -1,6 +1,6 @@
 # ECMAScript compatibility for ZX
 
-Portable ECMAScript Object and Math behavior for ZX applications.
+Portable ECMAScript Object, Reflect and Math behavior for ZX applications.
 
 `ziran/javascript/date` prepares Date's millisecond clipping, UTC field
 normalization, ISO grammar and ISO output in portable C99. The value-free
@@ -67,6 +67,28 @@ No external implementation is linked. Descriptor lookup, property definition,
 primitive text conversion and proxy machinery still depend on existing ZX
 compatibility operations. A failing iterator step does not close its own
 record. Failures while processing an entry close it and preserve the throw.
+
+`ziran/javascript/reflect` owns the complete Reflect namespace: its thirteen
+methods with names, lengths and attributes, `Symbol.toStringTag`, the
+non-object TypeErrors, ToPropertyKey, receiver defaults, boolean results and
+CreateListFromArrayLike for `apply` and `construct` (one length read, one
+`[[Get]]` per index, at most 131,072 arguments checked before any index
+read). `installReflect(operations, toStringTag, toPrimitive)` receives the
+engine's strict object operations in a fixed order: get, set, has, own
+descriptor, own keys, define, delete, get prototype, set prototype,
+is-extensible, prevent extensions, call, construct and is-constructor. These
+take only objects, property keys and dense argument arrays; their proxy
+dispatch and descriptor validation are the next extraction steps, not part of
+this adapter. Methods are non-constructible closures. The same C99 bodies
+run on native and web ZX; 181 Node reference lines match on both. Frontend
+linking and the retirement of the runner's Reflect builtins happen together.
+
+Reuse review: behavior is extracted from the existing BSD-3-Clause ZX
+runtime (`reflection.h`); no external implementation is linked or copied. The
+behavioral reference is [ECMAScript Reflect](https://tc39.es/ecma262/multipage/reflection.html#sec-reflect-object)
+and [CreateListFromArrayLike](https://tc39.es/ecma262/multipage/abstract-operations.html#sec-createlistfromarraylike),
+reviewed 2026-12-21. Focused Node/native/web differentials live in the SDK at
+`tests/zx-image/js_reflect_cases.mjs`.
 
 `math.c` implements the `Math.sumPrecise` iterable adapter in portable C99.
 `createSumPrecise(iteratorKey)` returns a callable bound to the importing realm's

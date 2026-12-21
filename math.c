@@ -58,7 +58,7 @@ static Value sum_precise(Value iterator_key, Value arguments) {
 }
 
 static Value createSumPrecise(Value iteratorKey) {
-  return zxv_bind(sum_precise, iteratorKey);
+  return zxv_bind_method(sum_precise, iteratorKey);
 }
 
 #include "number.h"
@@ -128,9 +128,9 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
   for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
     Value context = zx_list(i, primitiveKey);
     define_method(math, names[i], ziran_scalar_arity(i),
-                  zxv_bind(numeric_method, context));
+                  zxv_bind_method(numeric_method, context));
   }
-  define_method(math, "random", 0, zxv_bind(random_method, zx_undefined()));
+  define_method(math, "random", 0, zxv_bind_method(random_method, zx_undefined()));
   define_method(math, "sumPrecise", 1, createSumPrecise(iteratorKey));
   static const char *const constants[] = {"E",     "LN10", "LN2",     "LOG10E",
                                           "LOG2E", "PI",   "SQRT1_2", "SQRT2"};

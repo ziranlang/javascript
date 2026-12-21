@@ -24,6 +24,10 @@
     "date": {
       "source": "date.c",
       "kind": "library"
+    },
+    "reflect": {
+      "source": "reflect.c",
+      "kind": "library"
     }
   },
   "assets": ["LICENSE"]

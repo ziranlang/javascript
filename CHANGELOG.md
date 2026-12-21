@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Own the Reflect namespace in portable C99 over strict engine object
+  operations: metadata, argument validation, property keys, receivers,
+  boolean results and argument lists. Math methods are no longer constructors.
+
 - Prepare portable Date clipping, UTC normalization, counted ISO parsing and
   ISO output using the existing shared Gregorian and zone cores. Constructor,
   local providers, Temporal and runtime retirement remain pending.

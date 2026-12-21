@@ -2,6 +2,8 @@
 #include <stdlib.h>
 #include <zx.h>
 #include "date_policy.h"
+#include "common.h"
+#include "number.h"
 
 /* Internal preparation surface, before constructor/brand/receiver linking.
  * These routines accept typed data; public Date coercion stays in the adapter. */
@@ -16,6 +18,26 @@ static double makeUTCDate(double year, double month, double day, double hour,
   }
   double fields[] = {year, month, day, hour, minute, second, millisecond};
   return js_date_make(fields, NULL, NULL);
+}
+
+static Value utc_date(Value primitive_key, Value args) {
+  double fields[7] = {NAN, 0, 1, 0, 0, 0, 0};
+  double count = zxv_length(args);
+  for (int i = 0; i < 7 && i < count; i++) {
+    fields[i] = to_number(zx_get(args, i), primitive_key);
+  }
+  return zx(makeUTCDate(fields[0], fields[1], fields[2], fields[3], fields[4],
+                        fields[5], fields[6]));
+}
+
+/* This is Date.UTC's complete variadic conversion adapter. The remaining
+ * Date constructor can install it without a second implementation. */
+static Value createDateUTC(Value primitiveKey) {
+  Value function = zxv_bind_method(utc_date, primitiveKey);
+  zxv_define_property(function, zx("name"),
+                      zx_props("value", "UTC", "configurable", 1));
+  zxv_define_property(function, zx("length"), zx_props("value", 7, "configurable", 1));
+  return function;
 }
 
 static double parseISODateUTC(Value text) {
@@ -52,6 +74,7 @@ static Value formatISODate(double time) {
 static void zx_module_init(void) {
   zxv_export("clipDateTime", zxv_callback(clipDateTime));
   zxv_export("makeUTCDate", zxv_callback(makeUTCDate));
+  zxv_export("createDateUTC", zxv_callback(createDateUTC));
   zxv_export("parseISODateUTC", zxv_callback(parseISODateUTC));
   zxv_export("formatISODate", zxv_callback(formatISODate));
 }

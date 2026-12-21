@@ -5,6 +5,7 @@
 - Prepare portable Date clipping, UTC normalization, counted ISO parsing and
   ISO output using the existing shared Gregorian and zone cores. Constructor,
   local providers, Temporal and runtime retirement remain pending.
+  Provide Date.UTC's variadic conversion and metadata adapter for later linking.
 
 - Format JSON numbers and numeric keys in the compatibility module with the
   shared shortest-digit core; string assembly accepts only strings.

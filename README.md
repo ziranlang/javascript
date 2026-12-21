@@ -9,6 +9,10 @@ inversion. `date_policy.h` accepts an explicit zone-offset callback; its null
 callback explicitly means UTC. The preparation entry exports typed operations
 `clipDateTime`, `makeUTCDate` (seven required numeric fields, with Date.UTC's
 0–99 year adjustment), `parseISODateUTC` and `formatISODate`.
+`createDateUTC(Symbol.toPrimitive)` supplies Date.UTC's complete variadic
+adapter, including missing fields, left-to-right conversion, ignored extra
+arguments, metadata and rejection of construction. It reuses the Math
+adapter's conversion body and the same Date normalization routine.
 Parsing without an explicit offset uses UTC in this entry. This is not yet the
 public Date constructor: branding, argument conversions/defaults, local-zone
 providers, English output round trips, methods, Temporal and frontend linking

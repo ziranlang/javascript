@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add portable console formatting, object inspection and separate standard streams.
+
 - Revoke a proxy through the engine's EXOTIC_REVOKE as well as its state, so
   operations that never reach a trap, such as Array.isArray, also see the
   revocation; the revoker forgets the proxy after its first call.

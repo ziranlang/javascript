@@ -9,6 +9,10 @@
     "ziran/time": "7639f7bca9e36951c5d3449e78809fcfcd15bf45"
   },
   "entries": {
+    "console": {
+      "source": "console.c",
+      "kind": "library"
+    },
     "object": {
       "source": "object.c",
       "kind": "library"
@@ -34,5 +38,5 @@
       "kind": "library"
     }
   },
-  "assets": ["LICENSE"]
+  "assets": ["LICENSE", "LICENSE.node"]
 }

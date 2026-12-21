@@ -2,6 +2,27 @@
 
 Portable ECMAScript Object, Reflect, Proxy and Math behavior for ZX applications.
 
+## Console
+
+`ziran/javascript/console` supplies `log`, `info`, `debug`, `warn` and `error`.
+The compiler installs the realm’s property descriptor and numeric conversion
+operations with `installConsole`. `getConsole()` returns the shared namespace.
+`formatConsole(args)` accepts an array and returns the formatted line without
+its newline. For example, `["%s: %O", "answer", { x: [1, "two"] }]` produces
+`answer: { x: [ 1, 'two' ] }`.
+
+The formatting and array layout follow [Node.js 22.23.5 util.inspect](https://github.com/nodejs/node/blob/v22.23.5/lib/internal/util/inspect.js)
+(MIT, see `LICENSE.node`). Node’s V8 bindings cannot run in a portable image.
+C99 `printf` lacks JavaScript property descriptors, collection iteration and
+cycle tracking. The process adapter’s JSON output also loses those distinctions.
+This implementation reuses the SDK’s ECMAScript number and JSON conversions,
+uses descriptors to avoid invoking ordinary getters and writes UTF-8 through
+C99 standard streams. `warn` and `error` use stderr. The other three use stdout.
+It targets uncolored output. Node-specific custom inspection hooks, terminal
+styling and V8-only internal slots are outside this entry’s scope.
+
+## Date
+
 `ziran/javascript/date` prepares Date's millisecond clipping, UTC field
 normalization, ISO grammar and ISO output in portable C99. The value-free
 `time/gregorian.h` and `time/zone.h` supply calendar arithmetic and offset

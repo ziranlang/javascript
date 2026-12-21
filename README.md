@@ -2,6 +2,27 @@
 
 Portable ECMAScript Object and Math behavior for ZX applications.
 
+`ziran/javascript/json` provides `installJSON` and `getJSON` for explicit
+compatibility linking. Its parser reuses `ziran/json/reader.h`, including optional
+source records; the adapter owns reviver traversal and contexts, replacer and gap
+conversion, callback receivers, boxed primitives, raw JSON identity and quoting.
+Installation receives well-known symbols, the intrinsic SyntaxError constructor,
+Object.freeze, Number/String/Boolean/BigInt valueOf methods and a private WeakMap.
+The same C99 bodies execute on native and web ZX. This entry is not yet wired to
+implicit JSON references: the existing runner implementations remain debt.
+`number.h` shares the existing Math adapter's ToNumber and numeric text rules;
+JSON introduces no second numeric parser.
+
+Reuse review: the existing BSD-3-Clause Ziran JSON reader and text rope already
+preserve UTF-16 and bounded nesting. The local runtime's JSON adapter supplies
+behavioral provenance. The prior jsmn/yyjson review in `ziran/json/RESEARCH.md`
+still applies: neither supplies the language callbacks or avoids a second value
+representation. No external implementation was copied. The behavioral reference
+is [ECMAScript JSON](https://tc39.es/ecma262/multipage/structured-data.html#sec-json-object),
+reviewed 2026-12-21. Focused Node/native/web differentials live in the SDK at
+`tests/zx-image/js_json_adapter.py`. This is preparatory extraction, not a claim
+that runtime JSON policy or all family gates have been removed.
+
 `ziran/javascript/object` installs `Object.fromEntries`, `Object.hasOwn` and
 `Object.is` once per realm. The frontend supplies the realm constructor,
 original descriptor lookup and well-known symbols. Methods are writable,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add an explicit portable JSON adapter with reviver source contexts, replacers,
+  gap conversion, raw JSON identity, boxed primitives and UTF-16 quoting.
+  Runtime and frontend integration remains pending.
+
 - Give `Math.random` its own callback and seed its generator on first use.
   Other Math methods no longer require host entropy at installation.
 

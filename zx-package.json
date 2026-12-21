@@ -4,7 +4,8 @@
   "license": "BSD-3-Clause",
   "description": "Portable ECMAScript compatibility policy for ZX programs.",
   "dependencies": {
-    "ziran/math": "4ce3fc9de6811a1048a47fe9abdc57c35a894d69"
+    "ziran/math": "4ce3fc9de6811a1048a47fe9abdc57c35a894d69",
+    "ziran/json": "9cd9fb5f49d9bca857a1e86255e4850942f5bc48"
   },
   "entries": {
     "object": {
@@ -13,6 +14,10 @@
     },
     "math": {
       "source": "math.c",
+      "kind": "library"
+    },
+    "json": {
+      "source": "json.c",
       "kind": "library"
     }
   },

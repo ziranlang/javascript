@@ -33,6 +33,22 @@ static Value text_value(Value input) {
       zx_equal(zxv_userdata_class(value), "Symbol")) {
     type_error("Cannot convert Symbol to string");
   }
+  if (zxv_is_number(value)) {
+    return number_text(zx_number(value));
+  }
+  if (zxv_is_string(value)) {
+    return value;
+  }
+  if (zxv_same(value, zx_undefined())) {
+    return zx("undefined");
+  }
+  if (zxv_same(value, zx_null())) {
+    return zx("null");
+  }
+  if (zxv_value_type(value) == ZXV_BOOLEAN) {
+    return zx(zx_truth(value) ? "true" : "false");
+  }
+  /* BigInt conversion remains with that family's pending extraction. */
   return zx_text(value);
 }
 
@@ -73,7 +89,7 @@ static Value revive(Value holder, Value key, Value record, Value callback, int d
     Value keys = array ? zx_undefined() : zxv_keys(value);
     double length = array ? zx_number(zx_get(value, "length")) : zxv_length(keys);
     for (double i = 0; i < length; i++) {
-      Value child = array ? zx_text(zxv_number(i)) : zx_get(keys, i);
+      Value child = array ? number_text(i) : zx_get(keys, i);
       Value next =
           revive(value, child, object(info) ? zxv_get(info, child) : zx_undefined(),
                  callback, depth + 1);
@@ -212,7 +228,7 @@ static void write_value(Writer *w, Value value, int depth) {
   } else if (!object(value)) {
     zx_rope_append(&w->out, zxv_is_number(value) && !isfinite(zx_number(value))
                                 ? zx("null")
-                                : zx_text(value));
+                                : text_value(value));
   } else {
     if (depth >= 512) {
       zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
@@ -230,7 +246,7 @@ static void write_value(Writer *w, Value value, int depth) {
     double length = array ? zx_number(zx_get(value, "length")) : zxv_length(keys);
     zx_rope_append(&w->out, zx(array ? "[" : "{"));
     for (double i = 0; i < length; i++) {
-      Value key = array ? zx_text(zxv_number(i)) : zx_get(keys, i);
+      Value key = array ? number_text(i) : zx_get(keys, i);
       Value child = property(w, value, key);
       if (zxv_same(child, zx_undefined())) {
         if (!array) {
@@ -341,8 +357,31 @@ static Value getJSON(void) {
   return namespace_value;
 }
 
+/* Frontends can select these exports for C's explicit JSON value operations.
+ * The bodies never call a runner JSON builtin or mutable JSON methods. */
+static Value stringifyValue(Value value) {
+  return stringify(zx_undefined(), zx_list(value));
+}
+
+static Value parseSafe(Value text) {
+  if (zxv_value_type(text) != ZXV_STRING) {
+    type_error("JSON parsing requires a string");
+  }
+  ZxJsonReadOptions options = zx_json_read_defaults();
+  ZxJsonRead result = zx_json_read(text, &options);
+  int ok = result.diagnostic.code == ZX_JSON_OK;
+  Value error = zx("");
+  if (!ok) {
+    error = zxv_concat(zx(zx_json_scan_code(result.diagnostic.code)), zx(" at "));
+    error = zxv_concat(error, number_text(result.diagnostic.offset));
+  }
+  return zx_props("ok", zx_bool(ok), "value", result.value, "error", error);
+}
+
 static void zx_module_init(void) {
   namespace_value = zx_object();
   zxv_export("installJSON", zxv_callback(installJSON));
   zxv_export("getJSON", zxv_callback(getJSON));
+  zxv_export("stringifyValue", zxv_callback(stringifyValue));
+  zxv_export("parseSafe", zxv_callback(parseSafe));
 }

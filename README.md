@@ -2,6 +2,26 @@
 
 Portable ECMAScript Object and Math behavior for ZX applications.
 
+`ziran/javascript/date` prepares Date's millisecond clipping, UTC field
+normalization, ISO grammar and ISO output in portable C99. The value-free
+`time/gregorian.h` and `time/zone.h` supply calendar arithmetic and offset
+inversion. `date_policy.h` accepts an explicit zone-offset callback; its null
+callback explicitly means UTC. The preparation entry exports typed operations
+`clipDateTime`, `makeUTCDate` (seven required numeric fields, with Date.UTC's
+0–99 year adjustment), `parseISODateUTC` and `formatISODate`.
+Parsing without an explicit offset uses UTC in this entry. This is not yet the
+public Date constructor: branding, argument conversions/defaults, local-zone
+providers, English output round trips, methods, Temporal and frontend linking
+remain pending. The runner's Date/Temporal implementations remain debt.
+
+Reuse review: Date policy comes from the existing BSD-3-Clause ZX Date adapter;
+shared Gregorian arithmetic and zone inversion already belong to `ziran/time`
+at `7639f7bc`. Counted parsing removes sentinel-dependent reads. No libc date
+parser, host Date implementation or Temporal polyfill is used by this module.
+The behavioral references are the [ECMAScript Date algorithms](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date-objects)
+and [Temporal draft](https://tc39.es/proposal-temporal/), reviewed 2026-12-21.
+Temporal requires a separate adapter; this preparation claims no Temporal API.
+
 `ziran/javascript/json` provides `installJSON` and `getJSON` for explicit
 compatibility linking. Its parser reuses `ziran/json/reader.h`, including optional
 source records; the adapter owns reviver traversal and contexts, replacer and gap
@@ -12,6 +32,16 @@ The same C99 bodies execute on native and web ZX. This entry is not yet wired to
 implicit JSON references: the existing runner implementations remain debt.
 `number.h` shares the existing Math adapter's ToNumber and numeric text rules;
 JSON introduces no second numeric parser.
+`parseSafe` and `stringifyValue` expose these same bodies for pending C frontend
+lowering. `parseSafe` retains the `{ok, value, error}` result shape with a stable
+grammar code and UTF-16 offset on failure; it requires a string. Direct exports
+do not consult mutable namespace methods. The frontend cutover is still pending.
+It also owns Number decimal presentation, using `ziran/math/digits.h` for
+shortest digits and applying ECMAScript signs and notation thresholds itself.
+JSON concatenation and rope assembly pass only strings. Length and unit reads
+operate on strings or internally created arrays, ready for the strict C value
+API. BigInt text conversion and the remaining value/property operations still
+use the pending compatibility boundaries.
 
 Reuse review: the existing BSD-3-Clause Ziran JSON reader and text rope already
 preserve UTF-16 and bounded nesting. The local runtime's JSON adapter supplies

@@ -5,6 +5,64 @@
 #include <string.h>
 #include "../math/decimal.h"
 
+/* ECMAScript owns the decimal point, exponent thresholds and special values.
+ * The shared numeric core supplies only the shortest round-trip digits. */
+static Value number_text(double value) {
+  if (isnan(value)) {
+    return zx("NaN");
+  }
+  if (isinf(value)) {
+    return zx(value < 0 ? "-Infinity" : "Infinity");
+  }
+  if (value == 0) {
+    return zx("0");
+  }
+  char digits[18], text[40];
+  int point, count = ziran_shortest_digits(fabs(value), digits, &point);
+  unsigned at = 0;
+  if (value < 0) {
+    text[at++] = '-';
+  }
+  if (point > 21 || point <= -6) {
+    text[at++] = digits[0];
+    if (count > 1) {
+      text[at++] = '.';
+      for (int i = 1; i < count; i++) {
+        text[at++] = digits[i];
+      }
+    }
+    text[at++] = 'e';
+    text[at++] = point > 0 ? '+' : '-';
+    unsigned exponent = (unsigned)abs(point - 1);
+    char reversed[3];
+    int length = 0;
+    do {
+      reversed[length++] = (char)('0' + exponent % 10);
+      exponent /= 10;
+    } while (exponent);
+    while (length) {
+      text[at++] = reversed[--length];
+    }
+  } else if (point <= 0) {
+    text[at++] = '0';
+    text[at++] = '.';
+    for (int i = 0; i < -point; i++) {
+      text[at++] = '0';
+    }
+    for (int i = 0; i < count; i++) {
+      text[at++] = digits[i];
+    }
+  } else {
+    for (int i = 0; i < point || i < count; i++) {
+      if (i == point) {
+        text[at++] = '.';
+      }
+      text[at++] = i < count ? digits[i] : '0';
+    }
+  }
+  return zxv_string_from_utf8(text, at);
+}
+
 static int numeric_space(unsigned c) {
   return (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 ||
          (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f ||

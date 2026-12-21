@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Prepare portable Date clipping, UTC normalization, counted ISO parsing and
+  ISO output using the existing shared Gregorian and zone cores. Constructor,
+  local providers, Temporal and runtime retirement remain pending.
+
+- Format JSON numbers and numeric keys in the compatibility module with the
+  shared shortest-digit core; string assembly accepts only strings.
+  Export safe parsing and direct stringification for the pending C frontend
+  cutover to those same portable bodies.
+
 - Add an explicit portable JSON adapter with reviver source contexts, replacers,
   gap conversion, raw JSON identity, boxed primitives and UTF-16 quoting.
   Runtime and frontend integration remains pending.

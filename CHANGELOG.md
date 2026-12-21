@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Revoke a proxy through the engine's EXOTIC_REVOKE as well as its state, so
+  operations that never reach a trap, such as Array.isArray, also see the
+  revocation; the revoker forgets the proxy after its first call.
 - Own the Reflect namespace in portable C99 over strict engine object
   operations: metadata, argument validation, property keys, receivers,
   boolean results and argument lists. Math methods are no longer constructors.

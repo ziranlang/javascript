@@ -405,10 +405,20 @@ static Value proxy_create(Value target, Value handler) {
   return zxv_invoke(exotic_new, proxy_methods, state, zx(kind), target);
 }
 
-static Value revoke(Value state, Value unused) {
+/* The revoker holds [state, proxy]; revoking clears the state, ends the
+ * delegating object's operations and forgets the proxy, so a second call
+ * does nothing. */
+static Value revoke(Value revocation, Value unused) {
   (void)unused;
+  Value proxy = zx_get(revocation, 1);
+  if (zxv_same(proxy, zx_null())) {
+    return zx_undefined();
+  }
+  zx_set(revocation, 1, zx_null());
+  Value state = zx_get(revocation, 0);
   zx_set(state, 0, zx_null());
   zx_set(state, 1, zx_null());
+  zxv_exotic_revoke(proxy);
   return zx_undefined();
 }
 
@@ -416,7 +426,7 @@ static Value revocable(Value unused, Value args) {
   (void)unused;
   Value proxy = proxy_create(zx_get(args, 0), zx_get(args, 1));
   Value state = zxv_call1(exotic_state, proxy);
-  Value revoker = zxv_bind_method(revoke, state);
+  Value revoker = zxv_bind_method(revoke, zx_list(state, proxy));
   zxv_define_property(revoker, zx("name"), zx_props("value", "", "configurable", 1));
   zxv_define_property(revoker, zx("length"), zx_props("value", 0, "configurable", 1));
   return zx_props("proxy", proxy, "revoke", revoker);

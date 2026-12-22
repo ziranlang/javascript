@@ -53,6 +53,10 @@
       "source": "collections.c",
       "kind": "library"
     },
+    "number-methods": {
+      "source": "number-methods.c",
+      "kind": "library"
+    },
     "primitive": {
       "source": "primitive.c",
       "kind": "library"

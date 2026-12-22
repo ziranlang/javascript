@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `toFixed`, `toPrecision`, `toExponential` and `toString` of numbers convert text, `null` and objects in a C module, linked only when needed.
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Operators on declared numbers and text that may be missing are small functions of their own. Programs don't use them yet.
 - Short decimal texts become numbers many times faster.
@@ -40,7 +41,6 @@
   shared shortest-digit core; string assembly accepts only strings.
   Export safe parsing and direct stringification for the pending C frontend
   cutover to those same portable bodies.
-
 - Add an explicit portable JSON adapter with reviver source contexts, replacers,
   gap conversion, raw JSON identity, boxed primitives and UTF-16 quoting.
   Runtime and frontend integration remains pending.

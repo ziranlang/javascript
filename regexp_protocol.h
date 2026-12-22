@@ -50,7 +50,7 @@ static Value rx_apply(Value exec, Value pattern, Value input) {
 
 /* The state of PATTERN when nothing can watch its matches one by one. */
 static Value rx_plain(Value pattern) {
-  return own_exec(pattern, rx_get(pattern, "exec"));
+  return own_exec(pattern, rx_exec(pattern));
 }
 
 /* The same where all matches are taken at once: only when the FLAGS that the program
@@ -69,7 +69,7 @@ static Value rx_plain_with(Value pattern, Value flags) {
 
 /* exec is read again for each match: a program may change it in between. */
 static Value rx_run(Value pattern, Value input) {
-  Value exec = rx_get(pattern, "exec"), state = own_exec(pattern, exec);
+  Value exec = rx_exec(pattern), state = own_exec(pattern, exec);
   return zxv_same(state, zx_undefined()) ? rx_apply(exec, pattern, input)
                                          : run_builtin(pattern, state, input);
 }
@@ -146,14 +146,7 @@ static Value rx_match(Value pattern, Value input) {
       zx_set(matches, i, rx_first(zx_get(matches, i)));
     }
   } else {
-    Value offsets = rx_offsets(pattern, state, input, 1);
-    int length = zx_length(offsets), step = rx_step(state);
-    matches = zx_array();
-    for (int i = 0; i < length; i += step) {
-      double start = zx_number(zx_get(offsets, i));
-      zxv_append(matches,
-                 zxv_units(input, start, zx_number(zx_get(offsets, i + 1)) - start));
-    }
+    matches = find(state, input, 0, MATCH_ALL | MATCH_WHOLE);
   }
   return zx_length(matches) ? matches : zx_null();
 }
@@ -285,6 +278,48 @@ static Value rx_split(Value pattern, Value input, Value limit) {
 
 static Value iterator_key, iterator_prototype;
 
+/* What an iterator of matchAll holds. ROWS has the texts of all matches, taken at
+ * the first step, while nothing can watch the matches one by one. */
+enum { MATCHER, INPUT, EACH, POINTS, ROWS, NEXT_ROW };
+
+/* The next match from the rows, null after the last one, or undefined where the
+ * program could see that they were taken at once. */
+static Value rx_next_row(Value state, Value pattern, Value input) {
+  Value rows = zx_get(state, ROWS), none = zx_undefined();
+  if (zxv_same(rows, zx_null())) {
+    return none;
+  }
+  double at = zx_number(zx_get(state, NEXT_ROW));
+  Value own = zx_truth(zx_get(state, EACH)) ? rx_plain(pattern) : none;
+  if (zxv_same(own, none) || !(shape(own) & RX_GLOBAL) || !own_groups(own) ||
+      shape(own) & RX_INDICES) {
+    zx_set(state, ROWS, zx_null());
+    if (at) {
+      /* exec was replaced on the way: go on behind the last match. */
+      Value last = regexp_state(pattern);
+      double start = rx_length(rx_get(pattern, "lastIndex"));
+      Value offsets = find(last, input, start, MATCH_ALL);
+      int from = ((int)at - 1) * rx_step(last);
+      double end = zx_number(zx_get(offsets, from + 1));
+      int empty = end == zx_number(zx_get(offsets, from));
+      int points = zx_truth(zx_get(state, POINTS));
+      rx_put(pattern, "lastIndex", zx(empty ? rx_advance(input, end, points) : end));
+    }
+    return none;
+  }
+  if (zxv_same(rows, none)) {
+    double start = rx_length(rx_get(pattern, "lastIndex"));
+    rows = find(own, input, start, MATCH_ALL | MATCH_TEXTS);
+    rows = zxv_same(rows, zx_null()) ? zx_array() : rows;
+    zx_set(state, ROWS, rows);
+  }
+  if (at >= zx_length(rows)) {
+    return zx_null();
+  }
+  zx_set(state, NEXT_ROW, zx(at + 1));
+  return complete_texts(zx_get(rows, at), input);
+}
+
 /* [receiver] -> the next match. A finished iterator lets go of its pattern and
  * never calls exec again. */
 static Value rx_next(Value unused, Value args) {
@@ -293,17 +328,22 @@ static Value rx_next(Value unused, Value args) {
   if (zxv_value_type(state) != ZXV_ARRAY) {
     type_error("next called on an object that is not a RegExp String Iterator");
   }
-  Value pattern = zx_get(state, 0);
+  Value pattern = zx_get(state, MATCHER);
   if (zxv_same(pattern, zx_undefined())) {
     return zx_props("value", zx_undefined(), "done", zx_bool(1));
   }
-  Value input = zx_get(state, 1), result = rx_run(pattern, input);
+  Value input = zx_get(state, INPUT), result = rx_next_row(state, pattern, input);
+  int row = !zxv_same(result, zx_undefined());
+  if (!row) {
+    result = rx_run(pattern, input);
+  }
   int done = zxv_same(result, zx_null());
-  if (done || !zx_truth(zx_get(state, 2))) {
-    zx_set(state, 0, zx_undefined());
-    zx_set(state, 1, zx_undefined());
-  } else if (!zx_length(rx_first(result))) {
-    rx_advance_empty(pattern, input, zx_truth(zx_get(state, 3)));
+  if (done || !zx_truth(zx_get(state, EACH))) {
+    zx_set(state, MATCHER, zx_undefined());
+    zx_set(state, INPUT, zx_undefined());
+    zx_set(state, ROWS, zx_null());
+  } else if (!row && !zx_length(rx_first(result))) {
+    rx_advance_empty(pattern, input, zx_truth(zx_get(state, POINTS)));
   }
   return zx_props("value", done ? zx_undefined() : result, "done", zx_bool(done));
 }
@@ -312,34 +352,39 @@ static Value rx_match_all(Value pattern, Value input) {
   Value flags = rx_flags(pattern), matcher = rx_copy(pattern, flags);
   rx_put(matcher, "lastIndex", zx(rx_length(rx_get(pattern, "lastIndex"))));
   Value state = zx_list(matcher, input, zx_bool(rx_has_flag(flags, 'g')),
-                        zx_bool(rx_unicode(flags)));
+                        zx_bool(rx_unicode(flags)), zx_undefined(), 0);
   return zxv_state_new(zx_undefined(), iterator_key, zx("RegExp String Iterator"),
                        state, iterator_prototype);
 }
 
-/* GetSubstitution consumes already converted capture strings. Named gets
- * occur once in replacement order and retain ordinary inherited lookup. */
-static Value rx_substitution(Value replacement, Value input, double at, Value matched,
-                             Value captures, Value groups) {
-  Value output = zx("");
-  double length = zx_length(replacement), count = zx_length(captures);
-  double end = at + zx_length(matched), copied = 0;
+/* What GetSubstitution puts in for a piece of the replacement. */
+enum { PIECE_TEXT, PIECE_MATCH, PIECE_BEFORE, PIECE_AFTER, PIECE_GROUP, PIECE_NAME };
+
+static void rx_piece(Value pieces, int kind, Value value) {
+  if (kind != PIECE_TEXT || zx_length(value)) {
+    zxv_append(pieces, zx(kind));
+    zxv_append(pieces, value);
+  }
+}
+
+/* The pieces of a REPLACEMENT for a match with COUNT captures and the match itself, as
+ * a kind and a value each. NAMED says whether the match has named groups. */
+static Value rx_pieces(Value replacement, double count, int named) {
+  Value pieces = zx_array(), none = zx_undefined();
+  double length = zx_length(replacement), copied = 0;
   for (double i = 0; i + 1 < length; i++) {
-    if (zx_char_code(replacement, i) != '$') {
-      continue;
+    i = zxv_find(replacement, zx("$"), i);
+    if (i < 0 || i + 1 >= length) {
+      break;
     }
     unsigned token = (unsigned)zx_char_code(replacement, i + 1);
     double last = i + 1;
-    Value part;
-    if (token == '$') {
-      part = zx("$");
-    } else if (token == '&') {
-      part = matched;
-    } else if (token == '`') {
-      part = zxv_units(input, 0, at);
-    } else if (token == '\'') {
-      part = zxv_units(input, end, zx_length(input) - end);
-    } else if (token >= '0' && token <= '9') {
+    int kind = token == '&'    ? PIECE_MATCH
+               : token == '`'  ? PIECE_BEFORE
+               : token == '\'' ? PIECE_AFTER
+                               : PIECE_TEXT;
+    Value value = token == '$' ? zx("$") : none;
+    if (token >= '0' && token <= '9') {
       unsigned index = token - '0';
       if (last + 1 < length) {
         unsigned next = (unsigned)zx_char_code(replacement, last + 1);
@@ -351,27 +396,86 @@ static Value rx_substitution(Value replacement, Value input, double at, Value ma
       if (!index || index >= count) {
         continue;
       }
-      part = zx_get(captures, index);
-      if (zxv_same(part, zx_undefined())) {
-        part = zx("");
-      }
-    } else if (token == '<' && !zxv_same(groups, zx_undefined())) {
+      kind = PIECE_GROUP;
+      value = zx(index);
+    } else if (token == '<' && named) {
       last = zxv_find(replacement, zx(">"), i + 2);
       if (last < 0) {
         continue;
       }
-      Value key = zxv_units(replacement, i + 2, last - i - 2);
-      part = zxv_get(groups, key);
-      part = zxv_same(part, zx_undefined()) ? zx("") : to_text(part);
-    } else {
+      kind = PIECE_NAME;
+      value = zxv_units(replacement, i + 2, last - i - 2);
+    } else if (kind == PIECE_TEXT && token != '$') {
       continue;
     }
-    output = zxv_concat(output, zxv_units(replacement, copied, i - copied));
-    output = zxv_concat(output, part);
+    rx_piece(pieces, PIECE_TEXT, zxv_units(replacement, copied, i - copied));
+    rx_piece(pieces, kind, value);
     copied = last + 1;
     i = last;
   }
-  return zxv_concat(output, zxv_units(replacement, copied, length - copied));
+  rx_piece(pieces, PIECE_TEXT, zxv_units(replacement, copied, length - copied));
+  return pieces;
+}
+
+/* OUTPUT and the PIECES for one match, whose CAPTURES are texts already. Named gets
+ * occur once in replacement order and retain ordinary inherited lookup. */
+static Value rx_substitute(Value output, Value pieces, Value input, double at,
+                           Value captures, Value groups) {
+  int length = zx_length(pieces);
+  for (int i = 0; i < length; i += 2) {
+    int kind = (int)zx_number(zx_get(pieces, i));
+    Value part = zx_get(pieces, i + 1);
+    if (kind == PIECE_GROUP) {
+      part = zx_get(captures, part);
+    } else if (kind == PIECE_MATCH) {
+      part = zx_get(captures, 0);
+    } else if (kind == PIECE_BEFORE) {
+      part = zxv_units(input, 0, at);
+    } else if (kind == PIECE_AFTER) {
+      double end = at + zx_length(zx_get(captures, 0));
+      part = zxv_units(input, end, fmax(0, zx_length(input) - end));
+    } else if (kind == PIECE_NAME) {
+      part = zxv_get(groups, part);
+      part = zxv_same(part, zx_undefined()) ? part : to_text(part);
+    }
+    if (!zxv_same(part, zx_undefined())) {
+      output = zxv_concat(output, part);
+    }
+  }
+  return output;
+}
+
+/* The texts of every match with its start behind them, while nothing can watch the
+ * matches. */
+static Value rx_rows(Value pattern, Value state, Value input, int global) {
+  if (global) {
+    return find(state, input, 0, MATCH_ALL | MATCH_TEXTS);
+  }
+  Value row = find_next(pattern, state, input, MATCH_TEXTS);
+  return zxv_same(row, zx_null()) ? zx_array() : zx_list(row);
+}
+
+/* Replacing where the program's groups are the engine's: the usual case. */
+static Value rx_replace_rows(Value rows, Value input, Value replacement, int callback) {
+  int found = zx_length(rows), last = found ? zx_length(zx_get(rows, 0)) - 1 : 0;
+  Value output = zx(""), pieces = zx_undefined(), none = zx_undefined();
+  if (!callback) {
+    pieces = rx_pieces(replacement, last, 0);
+  }
+  double copied = 0;
+  for (int i = 0; i < found; i++) {
+    Value row = zx_get(rows, i);
+    double at = zx_number(zx_get(row, last)), end = at + zx_length(zx_get(row, 0));
+    output = zxv_concat(output, zxv_units(input, copied, at - copied));
+    if (callback) {
+      zxv_append(row, input);
+      output = zxv_concat(output, to_text(zxv_call_this(replacement, none, row)));
+    } else {
+      output = rx_substitute(output, pieces, input, at, row, none);
+    }
+    copied = end;
+  }
+  return zxv_concat(output, zxv_units(input, copied, zx_length(input) - copied));
 }
 
 static Value rx_replace(Value pattern, Value input, Value replacement) {
@@ -388,6 +492,10 @@ static Value rx_replace(Value pattern, Value input, Value replacement) {
   }
   Value state = rx_plain_with(pattern, flags), output = zx("");
   int plain = !zxv_same(state, zx_undefined());
+  if (plain && !fixed && own_groups(state)) {
+    return rx_replace_rows(rx_rows(pattern, state, input, global), input, replacement,
+                           callback);
+  }
   Value matches = plain ? rx_offsets(pattern, state, input, global)
                         : rx_collect(pattern, input, global, unicode);
   double copied = 0, size = zx_length(input);
@@ -437,7 +545,9 @@ static Value rx_replace(Value pattern, Value input, Value replacement) {
         if (zxv_same(groups, zx_null())) {
           type_error("invalid named capture groups");
         }
-        part = rx_substitution(replacement, input, at, matched, captures, groups);
+        int named = !zxv_same(groups, zx_undefined());
+        Value pieces = rx_pieces(replacement, zx_length(captures), named);
+        part = rx_substitute(zx(""), pieces, input, at, captures, groups);
       }
     }
     if (at >= copied) {

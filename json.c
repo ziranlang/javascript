@@ -1,12 +1,14 @@
 #include <math.h>
 #include <zx.h>
 #include "../json/reader.h"
+#include "../json/tree.h"
 #include "common.h"
 #include "number.h"
 
 static Value namespace_value, primitive_key, raw_values, raw_get, raw_set;
 static Value syntax_error, freeze_object, number_value, string_value;
 static Value boolean_value, bigint_value;
+static Value bare; /* an empty array, to ask what plain values inherit */
 static int installed, raw_made;
 
 /* The format's numbers for the kinds of boxed values. */
@@ -107,13 +109,7 @@ static Value revive(Value holder, Value key, Value record, Value callback, int d
   return zxv_call_receiver(callback, holder, zx_list(key, value, context));
 }
 
-static Value parse(Value unused, Value args) {
-  (void)unused;
-  Value text = zx_get(args, 0);
-  if (!zxv_is_string(text)) {
-    text = text_value(text);
-  }
-  Value callback = zx_get(args, 1);
+static Value parse_each(Value text, Value callback) {
   ZxJsonReadOptions options = zx_json_read_defaults();
   options.retain_source = zxv_value_type(callback) == ZXV_FUNCTION;
   ZxJsonRead result = zx_json_read(text, &options);
@@ -126,6 +122,20 @@ static Value parse(Value unused, Value args) {
   Value holder = zx_object();
   data(holder, zx(""), result.value);
   return revive(holder, zx(""), result.record, callback, 0);
+}
+
+static Value parse(Value unused, Value args) {
+  (void)unused;
+  Value text = zx_get(args, 0);
+  if (!zxv_is_string(text)) {
+    text = text_value(text);
+  }
+  /* Asking for a missing argument would search the prototypes. */
+  Value callback = zxv_length(args) < 2 ? zx_undefined() : zx_get(args, 1), plain;
+  if (zxv_value_type(callback) != ZXV_FUNCTION && zx_json_tree_read(text, &plain)) {
+    return plain;
+  }
+  return parse_each(text, callback);
 }
 
 static Value raw_json(Value unused, Value args) {
@@ -384,6 +394,25 @@ static void quote(Writer *w, Value text) {
   free(bytes);
 }
 
+/* The digits of WHOLE at OUT; gives how many bytes they take. */
+static int put_whole(unsigned char *out, int32_t whole) {
+  int sign = whole < 0, width = 1;
+  uint32_t rest = sign ? 0u - (uint32_t)whole : (uint32_t)whole;
+  if (sign) {
+    *out++ = '-';
+  }
+  for (uint32_t high = rest; high >= 10; high /= 10) {
+    width++;
+  }
+  for (int i = width - 1; i >= 0; i--) {
+    out[i] = (unsigned char)('0' + rest % 10);
+    rest /= 10;
+  }
+  return width + sign;
+}
+
+#include "json_tree.h"
+
 static void put_number(Writer *w, double value) {
   if (!isfinite(value)) {
     put(w, "null", 4);
@@ -394,21 +423,7 @@ static void put_number(Writer *w, double value) {
     if (w->length + 12 > ROOM) {
       flush(w);
     }
-    unsigned char *out = w->bytes + w->length;
-    if (whole < 0) {
-      *out++ = '-';
-      whole = -whole;
-    }
-    int width = 1;
-    for (int32_t rest = whole; rest >= 10; rest /= 10) {
-      width++;
-    }
-    for (int i = width - 1; i > 0; i--) {
-      out[i] = (unsigned char)('0' + whole % 10);
-      whole /= 10;
-    }
-    out[0] = (unsigned char)('0' + whole);
-    w->length = (size_t)(out + width - w->bytes);
+    w->length += (size_t)put_whole(w->bytes + w->length, whole);
     return;
   }
   char *text = zxv_utf8(zxv_to_string(zxv_number(value)));
@@ -591,8 +606,8 @@ static void write_container(Writer *w, Value root) {
   }
 }
 
-static Value stringify(Value unused, Value args) {
-  (void)unused;
+static Value stringify_each(Value args) {
+  Value text;
   Writer w;
   unsigned char block[ROOM];
   w.bytes = block;
@@ -651,6 +666,10 @@ static Value stringify(Value unused, Value args) {
       w.gap_size = (int)size;
     }
     free(bytes);
+    if (w.gap_size && !w.replaced && !zxv_is_array(w.keys) &&
+        tree_stringify(zx_get(args, 0), w.gap_bytes, w.gap_size, &text)) {
+      return text;
+    }
   }
   Value value = zx_get(args, 0), holder = zx_undefined();
   if (w.replaced) {
@@ -669,6 +688,18 @@ static Value stringify(Value unused, Value args) {
   }
   flush(&w);
   return zxv_join_items(w.parts, zx(""));
+}
+
+static Value stringify(Value unused, Value args) {
+  (void)unused;
+  Value text;
+  double given = zxv_length(args);
+  if ((given < 2 || zxv_same(zx_get(args, 1), zx_undefined())) &&
+      (given < 3 || zxv_same(zx_get(args, 2), zx_undefined())) &&
+      tree_stringify(zx_get(args, 0), "", 0, &text)) {
+    return text;
+  }
+  return stringify_each(args);
 }
 
 static void installJSON(Value primitiveKey, Value tag, Value syntaxError, Value freeze,
@@ -726,6 +757,7 @@ static Value parseSafe(Value text) {
 
 static void zx_module_init(void) {
   namespace_value = zx_object();
+  bare = zx_array();
   zxv_export("installJSON", zxv_callback(installJSON));
   zxv_export("getJSON", zxv_callback(getJSON));
   zxv_export("stringifyValue", zxv_callback(stringifyValue));

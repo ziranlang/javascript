@@ -76,14 +76,15 @@ static int same_value(Value a, Value b) {
     if (x == 0 && y == 0) {
       return signbit(x) == signbit(y);
     }
-    return x == y || (isnan(x) && isnan(y));
+    return x == y || (x != x && y != y);
   }
   return zxv_same(a, b);
 }
 
 static double to_length(Value input) {
-  double length = to_number(input, primitive_key);
-  if (isnan(length) || length <= 0) {
+  double length =
+      zxv_is_number(input) ? zx_number(input) : to_number(input, primitive_key);
+  if (!(length > 0)) {
     return 0;
   }
   length = trunc(length);
@@ -102,7 +103,7 @@ static Value array_like_list(Value source, int keys_only) {
   }
   Value list = zx_array();
   for (double index = 0; index < length; index++) {
-    Value item = zxv_call3(engine_get, source, number_text(index), source);
+    Value item = zxv_call3(engine_get, source, zx_text(zx(index)), source);
     if (keys_only && !zxv_is_string(item) && !symbol(item)) {
       type_error("proxy ownKeys must list only strings and symbols");
     }

@@ -32,7 +32,7 @@ static Value same_value(Value unused, Value args) {
     if (x == 0 && y == 0) {
       return zx_bool(signbit(x) == signbit(y));
     }
-    return zx_bool(x == y || (isnan(x) && isnan(y)));
+    return zx_bool(x == y || (x != x && y != y));
   }
   /* BigInts are primitive values even on engines with heap-backed limbs. */
   if (zxv_value_type(a) == ZXV_USERDATA && zxv_value_type(b) == ZXV_USERDATA &&

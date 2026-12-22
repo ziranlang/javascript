@@ -4,6 +4,7 @@
 
 - Promises are a C module now: `then`, subclasses and the combinators run over neutral awaitables of the engine.
 - `Array.fromAsync`, `DisposableStack` and `AsyncDisposableStack` are C modules too, linked only when used.
+- `JSON.stringify` and `JSON.parse` are many times faster. Nesting beyond 512 levels raises a `RangeError`.
 - `JSON.stringify` raises an error for bytes that are not text instead of writing other characters.
 - Export console methods independently and install each requested method once.
 

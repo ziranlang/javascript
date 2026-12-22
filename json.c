@@ -7,7 +7,10 @@
 static Value namespace_value, primitive_key, raw_values, raw_get, raw_set;
 static Value syntax_error, freeze_object, number_value, string_value;
 static Value boolean_value, bigint_value;
-static int installed;
+static int installed, raw_made;
+
+/* The format's numbers for the kinds of boxed values. */
+enum { BOXED_STRING = 2, BOXED_NUMBER = 32, BOXED_BIGINT = 114, BOXED_BOOLEAN = 177 };
 
 static void data(Value target, Value key, Value value) {
   zxv_define_property(
@@ -52,26 +55,23 @@ static Value text_value(Value input) {
   return zx_text(value);
 }
 
-static Value probe(Value state, Value unused) {
-  (void)unused;
-  return zxv_call_receiver(zx_get(state, 0), zx_get(state, 1), zx_array());
-}
-
-/* Intrinsic valueOf performs an internal-slot test without observing a user
- * property. Subsequent Number/String conversion must observe user hooks. */
+/* The boxed test reads the internal slot, so it runs no user code. Number and
+ * String conversion afterwards must observe user hooks. */
 static Value unbox(Value value, int gap) {
-  if (!object(value)) {
+  if (zxv_value_type(value) != ZXV_OBJECT) {
     return value;
   }
-  Value methods = zx_list(number_value, string_value, boolean_value, bigint_value);
-  for (int i = 0; i < (gap ? 2 : 4); i++) {
-    Value outcome = zxv_protect(zxv_bind(probe, zx_list(zx_get(methods, i), value)));
-    if (zx_truth(zx_get(outcome, 0))) {
-      if (i == 0) {
-        return zxv_number(to_number(value, primitive_key));
-      }
-      return i == 1 ? text_value(value) : zx_get(outcome, 1);
-    }
+  if (zxv_boxed_is(value, BOXED_NUMBER)) {
+    return zxv_number(to_number(value, primitive_key));
+  }
+  if (zxv_boxed_is(value, BOXED_STRING)) {
+    return text_value(value);
+  }
+  if (!gap && zxv_boxed_is(value, BOXED_BOOLEAN)) {
+    return zxv_call_receiver(boolean_value, value, zx_array());
+  }
+  if (!gap && zxv_boxed_is(value, BOXED_BIGINT)) {
+    return zxv_call_receiver(bigint_value, value, zx_array());
   }
   return value;
 }
@@ -109,7 +109,10 @@ static Value revive(Value holder, Value key, Value record, Value callback, int d
 
 static Value parse(Value unused, Value args) {
   (void)unused;
-  Value text = text_value(zx_get(args, 0));
+  Value text = zx_get(args, 0);
+  if (!zxv_is_string(text)) {
+    text = text_value(text);
+  }
   Value callback = zx_get(args, 1);
   ZxJsonReadOptions options = zx_json_read_defaults();
   options.retain_source = zxv_value_type(callback) == ZXV_FUNCTION;
@@ -139,6 +142,7 @@ static Value raw_json(Value unused, Value args) {
   data(result, zx("rawJSON"), text);
   zxv_call1(freeze_object, result);
   zxv_call_receiver(raw_set, raw_values, zx_list(result, text));
+  raw_made = 1;
   return result;
 }
 
@@ -148,143 +152,450 @@ static Value is_raw_json(Value unused, Value args) {
       zxv_is_string(zxv_call_receiver(raw_get, raw_values, zx_list(zx_get(args, 0)))));
 }
 
-static void quote(ZxRope *out, Value text) {
-  zx_rope_append(out, zx("\""));
-  double length = zxv_length(text);
-  int bytes = zxv_is_bytes(text);
-  for (double i = 0; i < length; i++) {
-    unsigned c = (unsigned)zxv_char_code(text, i);
-    if (bytes && c > 127) {
-      /* A byte string that were text would have arrived as text. */
-      zxv_throw(zxv_type_error(
-          zx("JSON holds text; pass bytes that are not UTF-8 as an array of numbers")));
-    }
-    const char *escape = c == 8    ? "\\b"
-                         : c == 9  ? "\\t"
-                         : c == 10 ? "\\n"
-                         : c == 12 ? "\\f"
-                         : c == 13 ? "\\r"
-                         : c == 34 ? "\\\""
-                         : c == 92 ? "\\\\"
-                                   : (const char *)0;
-    if (escape) {
-      zx_rope_append(out, zx(escape));
-    } else if (c < 32 || (c >= 0xd800 && c <= 0xdfff &&
-                          !(c < 0xdc00 && i + 1 < length &&
-                            zxv_char_code(text, i + 1) >= 0xdc00 &&
-                            zxv_char_code(text, i + 1) <= 0xdfff))) {
-      const char *hex = "0123456789abcdef";
-      zx_rope_append(out, zx("\\u"));
-      for (int shift = 12; shift >= 0; shift -= 4) {
-        zx_rope_append(out, zxv_char(hex[(c >> shift) & 15]));
-      }
-    } else {
-      zx_rope_append(out, zxv_char(c));
-      if (c >= 0xd800 && c < 0xdc00) {
-        zx_rope_append(out, zxv_char((unsigned)zxv_char_code(text, ++i)));
-      }
-    }
-  }
-  zx_rope_append(out, zx("\""));
-}
+/* Member names as they stand in the output, kept from call to call because most
+ * documents repeat a few. A slot belongs to a place in an object. */
+enum { NAMES = 64, NAME_ROOM = 48 };
+
+static Value name_keys[NAMES];
+static unsigned char name_bytes[NAMES][NAME_ROOM];
+static int name_sizes[NAMES];
+
+/* An open object or array and the place reached in it. */
+enum { DEPTH = 512 };
 
 typedef struct {
-  ZxRope out;
-  Value replacer, keys, gap, stack;
+  Value value, keys;
+  double length, at;
+  int array, plain, count;
+} Frame;
+
+/* The output is UTF-8 in a block of the caller's frame. A full block becomes a
+ * string, so nothing is left to free when a getter throws. Text that UTF-8 can't
+ * carry, from rawJSON() or an indent, joins those strings directly. */
+enum { ROOM = 16384, SMALL = 2048 };
+
+typedef struct {
+  unsigned char *bytes;
+  size_t length;
+  Frame *frames;
+  Value replacer, keys, gap, done, to_json;
+  int indented, replaced, has_done;
 } Writer;
 
-static Value property(Writer *w, Value holder, Value key) {
-  Value value = zxv_get(holder, key);
-  if (object(value) || bigint(value)) {
-    Value method = zx_get(value, "toJSON");
-    if (zxv_value_type(method) == ZXV_FUNCTION) {
-      value = zxv_call_receiver(method, value, zx_list(key));
+static void join(Writer *w, Value text) {
+  w->done = w->has_done ? zxv_concat(w->done, text) : text;
+  w->has_done = 1;
+}
+
+static void flush(Writer *w) {
+  if (w->length) {
+    join(w, zxv_string_from_utf8(w->bytes, (unsigned)w->length));
+    w->length = 0;
+  }
+}
+
+static void put(Writer *w, const char *bytes, size_t length) {
+  if (w->length + length > ROOM) {
+    flush(w);
+  }
+  memcpy(w->bytes + w->length, bytes, length);
+  w->length += length;
+}
+
+static void put_byte(Writer *w, unsigned c) {
+  if (w->length == ROOM) {
+    flush(w);
+  }
+  w->bytes[w->length++] = (unsigned char)c;
+}
+
+static void put_text(Writer *w, Value text) {
+  flush(w);
+  join(w, text);
+}
+
+/* An escape for a quote, a backslash or a control; gives its size. */
+static int put_escape(unsigned char *out, unsigned c) {
+  const char *hex = "0123456789abcdef";
+  unsigned letter = c == 10                 ? 'n'
+                    : c == '"' || c == '\\' ? c
+                    : c == 9                ? 't'
+                    : c == 13               ? 'r'
+                    : c == 8                ? 'b'
+                    : c == 12               ? 'f'
+                                            : 'u';
+  *(uint16_t *)out = (uint16_t)('\\' | letter << 8);
+  if (letter != 'u') {
+    return 2;
+  }
+  for (int i = 0; i < 4; i++) {
+    out[2 + i] = (unsigned char)hex[(c >> (12 - 4 * i)) & 15];
+  }
+  return 6;
+}
+
+enum { REPLACED = 1 << 20 };
+
+/* Escape at most SMALL bytes of UTF-8 into the block, which has room for them.
+ * Gives how many more bytes than UTF-16 units they are, plus REPLACED if U+FFFD
+ * may be among them, which is also what a lone surrogate looks like here. */
+static int put_escaped(Writer *w, const unsigned char *bytes, size_t size) {
+  unsigned char *out = w->bytes + w->length;
+  int extra = 0;
+  for (size_t at = 0; at < size; at += 4) {
+    size_t left = size - at;
+    uint32_t four, real = 0x80808080u;
+    if (left >= 4) {
+      four = *(const uint32_t *)(bytes + at);
+      left = 4;
+    } else {
+      if (size >= 4) {
+        four = *(const uint32_t *)(bytes + size - 4) >> (32 - left * 8);
+      } else {
+        four = bytes[at] | (left > 1 ? bytes[at + 1] << 8 : 0) |
+               (left > 2 ? bytes[at + 2] << 16 : 0);
+      }
+      real >>= 32 - left * 8;
+    }
+    uint32_t high = four & 0x80808080u;
+    uint32_t quote = four ^ 0x22222222u, slash = four ^ 0x5c5c5c5cu;
+    uint32_t marks =
+        ((four - 0x20202020u) | (quote - 0x01010101u) | (slash - 0x01010101u)) & ~four &
+        real;
+    if (high) {
+      uint32_t rest = high & ~(four << 1);
+      uint32_t wide = high & (four << 1) & (four << 2) & (four << 3);
+      uint32_t last = four ^ 0xefefefefu;
+      extra += (int)(((rest >> 7) * 0x01010101u) >> 24) -
+               (int)(((wide >> 7) * 0x01010101u) >> 24);
+      if ((last - 0x01010101u) & ~last & 0x80808080u) {
+        extra |= REPLACED;
+      }
+    }
+    if (!marks) {
+      *(uint32_t *)out = four;
+      out += left;
+      continue;
+    }
+    for (size_t i = 0; i < left; i++) {
+      unsigned c = four & 255;
+      four >>= 8;
+      if (c < 32 || c == '"' || c == '\\') {
+        out += put_escape(out, c);
+      } else {
+        *out++ = (unsigned char)c;
+      }
     }
   }
-  if (zxv_value_type(w->replacer) == ZXV_FUNCTION) {
-    value = zxv_call_receiver(w->replacer, holder, zx_list(key, value));
+  w->length = (size_t)(out - w->bytes);
+  return extra;
+}
+
+/* Text with a zero character or a lone surrogate, one character at a time. */
+static void put_units(Writer *w, Value text) {
+  double length = zxv_length(text);
+  for (double at = 0; at < length;) {
+    unsigned c = zx_text_scalar(text, &at, length);
+    if (w->length + 16 > ROOM) {
+      flush(w);
+    }
+    unsigned char *out = w->bytes + w->length;
+    w->length += c < 32 || c == '"' || c == '\\' || (c >= 0xd800 && c < 0xe000)
+                     ? (size_t)put_escape(out, c)
+                     : zx_text_utf8_sequence(c, out);
   }
-  value = unbox(value, 0);
-  if (bigint(value)) {
-    type_error("cannot serialize a BigInt as JSON");
+}
+
+static void quote(Writer *w, Value text) {
+  unsigned char *bytes = (unsigned char *)zxv_utf8(text);
+  size_t size = strlen((const char *)bytes), units = (size_t)zxv_length(text);
+  /* As many ASCII bytes as units: nothing was cut short or replaced. */
+  if (size == units && zx_json_run(bytes, 0, size) == size) {
+    if (size > SMALL && !zxv_is_bytes(text)) {
+      put_byte(w, '"');
+      put_text(w, text);
+      put_byte(w, '"');
+      free(bytes);
+      return;
+    }
+    if (size <= SMALL) {
+      if (w->length + size + 2 > ROOM) {
+        flush(w);
+      }
+      unsigned char *out = w->bytes + w->length;
+      *out = '"';
+      memcpy(out + 1, bytes, size);
+      out[size + 1] = '"';
+      w->length += size + 2;
+      free(bytes);
+      return;
+    }
   }
-  if (zxv_value_type(value) == ZXV_FUNCTION ||
-      (zxv_value_type(value) == ZXV_USERDATA &&
-       zx_equal(zxv_userdata_class(value), "Symbol"))) {
+  if (size <= SMALL) {
+    if (w->length + size * 6 + 8 > ROOM) {
+      flush(w);
+    }
+    size_t before = w->length;
+    w->bytes[w->length++] = '"';
+    int extra = put_escaped(w, bytes, size);
+    if (extra ? !(extra & REPLACED) && size - (size_t)extra == units &&
+                    !zxv_is_bytes(text)
+              : size == units) {
+      w->bytes[w->length++] = '"';
+      free(bytes);
+      return;
+    }
+    w->length = before;
+  }
+  int raw = zxv_is_bytes(text);
+  /* A zero character cuts the bytes short, a lone surrogate becomes U+FFFD. */
+  int exact = !raw && zxv_same(zxv_string_from_utf8(bytes, (unsigned)size), text);
+  if (raw) {
+    for (size_t i = 0; i < units; i++) {
+      if (zxv_char_code(text, (double)i) > 127) {
+        /* A byte string that were text would have arrived as text. */
+        free(bytes);
+        zxv_throw(zxv_type_error(zx(
+            "JSON holds text; pass bytes that are not UTF-8 as an array of numbers")));
+      }
+    }
+  }
+  put_byte(w, '"');
+  if (exact) {
+    for (size_t at = 0; at < size;) {
+      size_t end = size - at > SMALL ? at + SMALL : size;
+      while (end < size && (bytes[end] & 0xc0) == 0x80) {
+        end--;
+      }
+      if (w->length + (end - at) * 6 + 8 > ROOM) {
+        flush(w);
+      }
+      put_escaped(w, bytes + at, end - at);
+      at = end;
+    }
+  } else {
+    put_units(w, text);
+  }
+  put_byte(w, '"');
+  free(bytes);
+}
+
+static void put_number(Writer *w, double value) {
+  if (!isfinite(value)) {
+    put(w, "null", 4);
+    return;
+  }
+  int32_t whole = value > -1e9 && value < 1e9 ? (int32_t)value : 0;
+  if (whole == value) {
+    if (w->length + 12 > ROOM) {
+      flush(w);
+    }
+    unsigned char *out = w->bytes + w->length;
+    if (whole < 0) {
+      *out++ = '-';
+      whole = -whole;
+    }
+    int width = 1;
+    for (int32_t rest = whole; rest >= 10; rest /= 10) {
+      width++;
+    }
+    for (int i = width - 1; i > 0; i--) {
+      out[i] = (unsigned char)('0' + whole % 10);
+      whole /= 10;
+    }
+    out[0] = (unsigned char)('0' + whole);
+    w->length = (size_t)(out + width - w->bytes);
+    return;
+  }
+  char *text = zxv_utf8(zxv_to_string(zxv_number(value)));
+  put(w, text, strlen(text));
+  free(text);
+}
+
+static Value property(Writer *w, Value holder, Value key, Value value) {
+  if (object(value) || bigint(value)) {
+    Value method = zxv_get(value, w->to_json);
+    if (zxv_value_type(method) == ZXV_FUNCTION) {
+      value = zxv_call_receiver(
+          method, value,
+          zx_list(zxv_is_number(key) ? number_text(zx_number(key)) : key));
+    }
+  }
+  if (w->replaced) {
+    value = zxv_call_receiver(
+        w->replacer, holder,
+        zx_list(zxv_is_number(key) ? number_text(zx_number(key)) : key, value));
+  }
+  int type = zxv_value_type(value);
+  if (type == ZXV_OBJECT) {
+    value = unbox(value, 0);
+    type = zxv_value_type(value);
+  }
+  if (type == ZXV_FUNCTION) {
     return zx_undefined();
+  }
+  if (type == ZXV_USERDATA) {
+    Value name = zxv_userdata_class(value);
+    if (zx_equal(name, "BigInt")) {
+      type_error("cannot serialize a BigInt as JSON");
+    }
+    if (zx_equal(name, "Symbol")) {
+      return zx_undefined();
+    }
   }
   return value;
 }
 
 static void indent(Writer *w, int depth) {
-  if (zxv_length(w->gap)) {
-    zx_rope_append(&w->out, zx("\n"));
+  if (w->indented) {
+    put_byte(w, '\n');
     for (int i = 0; i < depth; i++) {
-      zx_rope_append(&w->out, w->gap);
+      put_text(w, w->gap);
     }
   }
 }
 
-static void write_value(Writer *w, Value value, int depth) {
-  Value raw = zxv_call_receiver(raw_get, raw_values, zx_list(value));
-  if (zxv_is_string(raw)) {
-    zx_rope_append(&w->out, raw);
-  } else if (zxv_is_string(value)) {
-    quote(&w->out, value);
+static void write_name(Writer *w, int slot, Value key) {
+  if (w->length + SMALL > ROOM) {
+    flush(w);
+  }
+  Value done = w->done;
+  size_t before = w->length;
+  quote(w, key);
+  size_t size = w->length - before;
+  if (w->length > before && size <= NAME_ROOM && zxv_same(done, w->done)) {
+    memcpy(name_bytes[slot], w->bytes + before, size);
+    name_keys[slot] = key;
+    name_sizes[slot] = (int)size;
+  }
+}
+
+/* Write a value that is not a container, or give 0. */
+static int write_simple(Writer *w, Value value) {
+  int type = zxv_value_type(value);
+  if (type == ZXV_STRING) {
+    quote(w, value);
+  } else if (type == ZXV_NUMBER) {
+    put_number(w, zx_number(value));
+  } else if (type == ZXV_BOOLEAN) {
+    int yes = zx_truth(value);
+    put(w, yes ? "true" : "false", yes ? 4 : 5);
+  } else if (type == ZXV_NULL) {
+    put(w, "null", 4);
   } else if (!object(value)) {
-    zx_rope_append(&w->out, zxv_is_number(value) && !isfinite(zx_number(value))
-                                ? zx("null")
-                                : text_value(value));
+    put_text(w, text_value(value));
   } else {
-    if (depth >= 512) {
-      zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
+    Value raw = raw_made ? zxv_call_receiver(raw_get, raw_values, zx_list(value))
+                         : zx_undefined();
+    if (!zxv_is_string(raw)) {
+      return 0;
     }
-    for (int i = 0; i < depth; i++) {
-      if (zxv_same(zx_get(w->stack, i), value)) {
-        type_error("cyclic JSON value");
+    put_text(w, raw);
+  }
+  return 1;
+}
+
+static void open_container(Writer *w, Value value, int depth) {
+  if (depth >= DEPTH) {
+    zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
+  }
+  for (int i = 0; i < depth; i++) {
+    if (zxv_same(w->frames[i].value, value)) {
+      type_error("cyclic JSON value");
+    }
+  }
+  Frame *frame = &w->frames[depth];
+  frame->value = value;
+  frame->array = zxv_is_array(value);
+  /* A plain array takes numbers; anything else sees the name as text. */
+  frame->plain = zxv_value_type(value) == ZXV_ARRAY;
+  frame->keys = frame->array            ? zx_undefined()
+                : zxv_is_array(w->keys) ? w->keys
+                                        : zxv_keys(value);
+  frame->length =
+      frame->array ? zx_number(zx_get(value, "length")) : zxv_length(frame->keys);
+  frame->at = 0;
+  frame->count = 0;
+  put_byte(w, frame->array ? '[' : '{');
+}
+
+/* Containers wait in frames, so nesting takes no calls. A call costs as much as
+ * writing ten bytes; known names and whole numbers are therefore handled here. */
+static void write_container(Writer *w, Value root) {
+  int depth = 0;
+  open_container(w, root, 0);
+  while (depth >= 0) {
+    Frame *frame = &w->frames[depth];
+    Value value = frame->value, keys = frame->keys, child = zx_undefined();
+    int array = frame->array, plain = frame->plain, count = frame->count, opened = 0;
+    double length = frame->length, i = frame->at;
+    for (; i < length; i++) {
+      Value key = !array ? zx_get(keys, i) : plain ? zxv_number(i) : number_text(i);
+      child = zxv_get(value, key);
+      int type = zxv_value_type(child);
+      if (w->replaced || (type > ZXV_STRING && type != ZXV_NULL)) {
+        child = property(w, value, key, child);
+        type = zxv_value_type(child);
       }
-    }
-    zx_set(w->stack, depth, value);
-    int array = zxv_is_array(value), count = 0;
-    Value keys = array                   ? zx_undefined()
-                 : zxv_is_array(w->keys) ? w->keys
-                                         : zxv_keys(value);
-    double length = array ? zx_number(zx_get(value, "length")) : zxv_length(keys);
-    zx_rope_append(&w->out, zx(array ? "[" : "{"));
-    for (double i = 0; i < length; i++) {
-      Value key = array ? number_text(i) : zx_get(keys, i);
-      Value child = property(w, value, key);
-      if (zxv_same(child, zx_undefined())) {
+      if (type == ZXV_UNDEFINED) {
         if (!array) {
           continue;
         }
         child = zx_null();
       }
+      if (w->length + NAME_ROOM + 16 > ROOM) {
+        flush(w);
+      }
       if (count++) {
-        zx_rope_append(&w->out, zx(","));
+        w->bytes[w->length++] = ',';
       }
-      indent(w, depth + 1);
+      if (w->indented) {
+        indent(w, depth + 1);
+      }
       if (!array) {
-        quote(&w->out, key);
-        zx_rope_append(&w->out, zx(zxv_length(w->gap) ? ": " : ":"));
+        int slot = (depth * 13 + (int)i) & (NAMES - 1), size = name_sizes[slot];
+        if (size && zxv_same(name_keys[slot], key)) {
+          memcpy(w->bytes + w->length, name_bytes[slot], (size_t)size);
+          w->length += (size_t)size;
+        } else {
+          write_name(w, slot, key);
+        }
+        put(w, ": ", w->indented ? 2 : 1);
       }
-      write_value(w, child, depth + 1);
+      if (type == ZXV_NUMBER) {
+        put_number(w, zx_number(child));
+      } else if (!write_simple(w, child)) {
+        opened = 1;
+        break;
+      }
+    }
+    if (opened) {
+      frame->at = i + 1;
+      frame->count = count;
+      open_container(w, child, ++depth);
+      continue;
     }
     if (count) {
       indent(w, depth);
     }
-    zx_rope_append(&w->out, zx(array ? "]" : "}"));
-    zx_set(w->stack, depth, zx_undefined());
+    put_byte(w, array ? ']' : '}');
+    depth--;
   }
 }
 
 static Value stringify(Value unused, Value args) {
   (void)unused;
   Writer w;
-  zx_rope_init(&w.out);
+  unsigned char block[ROOM];
+  w.bytes = block;
+  w.length = 0;
+  w.done = zx("");
+  w.has_done = 0;
+  w.to_json = zx("toJSON");
+  Frame frames[DEPTH];
+  w.frames = frames;
   w.replacer = zx_get(args, 1);
   w.keys = zx_undefined();
-  w.stack = zx_array();
   if (zxv_is_array(w.replacer)) {
     w.keys = zx_array();
     double length = zx_number(zx_get(w.replacer, "length"));
@@ -294,9 +605,7 @@ static Value stringify(Value unused, Value args) {
         if (!object(item)) {
           continue;
         }
-        Value a = zxv_protect(zxv_bind(probe, zx_list(number_value, item)));
-        Value b = zxv_protect(zxv_bind(probe, zx_list(string_value, item)));
-        if (!zx_truth(zx_get(a, 0)) && !zx_truth(zx_get(b, 0))) {
+        if (!zxv_boxed_is(item, BOXED_NUMBER) && !zxv_boxed_is(item, BOXED_STRING)) {
           continue;
         }
       }
@@ -316,19 +625,28 @@ static Value stringify(Value unused, Value args) {
   if (zxv_is_string(space)) {
     w.gap = zx_json_span(space, 0, fmin(10, zxv_length(space)));
   } else if (zxv_is_number(space)) {
-    double width = floor(fmin(10, zx_number(space)));
+    double width = zx_number(space);
+    width = isnan(width) ? 0 : floor(fmin(10, width));
     for (int i = 0; i < width; i++) {
       w.gap = zxv_concat(w.gap, zx(" "));
     }
   }
-  Value holder = zx_object();
-  data(holder, zx(""), zx_get(args, 0));
-  Value value = property(&w, holder, zx(""));
+  w.replaced = zxv_value_type(w.replacer) == ZXV_FUNCTION;
+  w.indented = zxv_length(w.gap) != 0;
+  Value value = zx_get(args, 0), holder = zx_undefined();
+  if (w.replaced) {
+    holder = zx_object();
+    data(holder, zx(""), value);
+  }
+  value = property(&w, holder, zx(""), value);
   if (zxv_same(value, zx_undefined())) {
     return value;
   }
-  write_value(&w, value, 0);
-  return zx_rope_build(&w.out);
+  if (!write_simple(&w, value)) {
+    write_container(&w, value);
+  }
+  Value text = zxv_string_from_utf8(block, (unsigned)w.length);
+  return w.has_done ? zxv_concat(w.done, text) : text;
 }
 
 static void installJSON(Value primitiveKey, Value tag, Value syntaxError, Value freeze,

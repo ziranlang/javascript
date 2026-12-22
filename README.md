@@ -69,6 +69,23 @@ use it; `getFromAsync()` returns the function.
 The compiler links and installs only the one a program needs. `getDisposable()` and
 `getAsyncDisposable()` return the constructors.
 
+## Intl and locale methods
+
+`ziran/javascript/intl` is the `Intl` object: `Collator`, `DateTimeFormat`,
+`DisplayNames`, `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`,
+`RelativeTimeFormat` and `Segmenter`. `ziran/javascript/locale` holds
+`toLocaleString` of numbers and BigInts, `localeCompare` and `normalize`. A program
+links each one by using it.
+
+The engine's `LOCALE` builtin supplies locale data without any JavaScript rule.
+`locale_options.h` resolves tags and options, `locale_number.h` turns number options
+into a skeleton, `locale_date.h` date options into a pattern, and `locale_text.h`
+holds the collation options. A browser keeps its own `Intl`. Numbers format for common
+locales without locale data, so `toLocaleString` with plain digits works on every host.
+
+`Intl.DurationFormat` is missing. Texts follow the installed locale data, so they
+can differ between its releases.
+
 ## Date
 
 `ziran/javascript/date` is the complete `Date` class in portable C99. A program

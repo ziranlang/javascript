@@ -33,6 +33,14 @@
       "source": "temporal.c",
       "kind": "library"
     },
+    "intl": {
+      "source": "intl.c",
+      "kind": "library"
+    },
+    "locale": {
+      "source": "locale.c",
+      "kind": "library"
+    },
     "reflect": {
       "source": "reflect.c",
       "kind": "library"

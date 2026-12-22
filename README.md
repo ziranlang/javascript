@@ -48,29 +48,32 @@ The compiler links and installs only the one a program needs. `getDisposable()` 
 
 ## Date
 
-`ziran/javascript/date` prepares Date's millisecond clipping, UTC field
-normalization, ISO grammar and ISO output in portable C99. The value-free
-`time/gregorian.h` and `time/zone.h` supply calendar arithmetic and offset
-inversion. `date_policy.h` accepts an explicit zone-offset callback; its null
-callback explicitly means UTC. The preparation entry exports typed operations
-`clipDateTime`, `makeUTCDate` (seven required numeric fields, with Date.UTC's
-0–99 year adjustment), `parseISODateUTC` and `formatISODate`.
-`createDateUTC(Symbol.toPrimitive)` supplies Date.UTC's complete variadic
-adapter, including missing fields, left-to-right conversion, ignored extra
-arguments, metadata and rejection of construction. It reuses the Math
-adapter's conversion body and the same Date normalization routine.
-Parsing without an explicit offset uses UTC in this entry. This is not yet the
-public Date constructor: branding, argument conversions/defaults, local-zone
-providers, English output round trips, methods, Temporal and frontend linking
-remain pending. The runner's Date/Temporal implementations remain debt.
+`ziran/javascript/date` is the complete `Date` class in portable C99. A program
+that uses `Date` for more than `Date.now()` links it by itself. `time/gregorian.h`
+and `time/zone.h` supply calendar arithmetic and offset inversion, `date_policy.h`
+the ECMAScript rules, `date_text.h` the English and locale forms. Each date keeps
+its time as hidden object state (`STATE_SET`).
+
+`installDate` receives the engine operations and `LOCAL_TIME`; `getDate` returns the
+class and `newDate` constructs from a list of arguments. `clipDateTime`,
+`makeUTCDate` (seven numeric fields), `parseISODateUTC` and `formatISODate` work
+without the class. Locale methods know `en-US`, `en-GB` and `de`, and the time
+zones UTC and local; others raise a RangeError. `structuredClone` refuses a Date.
 
 Reuse review: Date policy comes from the existing BSD-3-Clause ZX Date adapter;
 shared Gregorian arithmetic and zone inversion already belong to `ziran/time`
 at `7639f7bc`. Counted parsing removes sentinel-dependent reads. No libc date
-parser, host Date implementation or Temporal polyfill is used by this module.
+parser or host Date implementation is used by this module.
 The behavioral references are the [ECMAScript Date algorithms](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date-objects)
 and [Temporal draft](https://tc39.es/proposal-temporal/), reviewed 2026-12-21.
-Temporal requires a separate adapter; this preparation claims no Temporal API.
+
+## Temporal
+
+`ziran/javascript/temporal` is the `Temporal` namespace over the ISO 8601 calendar,
+UTC and fixed offsets. A program that uses `Temporal` or `toTemporalInstant` links it
+by itself. Its arithmetic was the runner's own (BSD-3-Clause). `temporal_span.h` holds
+exact nanosecond totals as days and a rest, `temporal_iso.h` the text forms and options,
+`temporal_duration.h` durations. Named time zones and other calendars raise a RangeError.
 
 `ziran/javascript/json` provides `installJSON` and `getJSON` for explicit
 compatibility linking. Its parser reuses `ziran/json/reader.h`, including optional

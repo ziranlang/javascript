@@ -10,6 +10,7 @@
 
 #include "engine.h"
 #include "descriptor.h"
+#include "constructor.h"
 
 /* Delegating-object method table order (the ZX object operations). */
 enum {
@@ -29,8 +30,6 @@ enum {
   OPERATION_VALUE_TYPE,
   OPERATION_COUNT
 };
-
-enum { KIND_CALLABLE = 1, KIND_CONSTRUCTIBLE = 2 };
 
 static int installed;
 static Value exotic_new, exotic_state, proxy_tag;
@@ -434,30 +433,6 @@ static Value revocable(Value unused, Value args) {
 
 /* The Proxy constructor delegates its ordinary properties to a plain
  * record; only [[Call]] and [[Construct]] are its own. */
-static Value forward_get(Value unused, Value args) {
-  (void)unused;
-  return zxv_call3(engine_get, zx_get(args, 0), zx_get(args, 1), zx_get(args, 2));
-}
-
-static Value forward_set(Value unused, Value args) {
-  (void)unused;
-  return zxv_invoke(engine_set, zx_get(args, 0), zx_get(args, 1), zx_get(args, 2),
-                    zx_get(args, 3));
-}
-
-static Value forward_key(Value operation, Value args) {
-  return zxv_call2(operation, zx_get(args, 0), zx_get(args, 1));
-}
-
-static Value forward_object(Value operation, Value args) {
-  return zxv_call1(operation, zx_get(args, 0));
-}
-
-static Value forward_define(Value unused, Value args) {
-  (void)unused;
-  return zxv_call3(engine_define, zx_get(args, 0), zx_get(args, 1), zx_get(args, 2));
-}
-
 static Value constructor_call(Value unused, Value args) {
   (void)unused;
   (void)args;
@@ -469,12 +444,6 @@ static Value constructor_construct(Value unused, Value args) {
   (void)unused;
   Value arguments = zx_get(args, 1);
   return proxy_create(zx_get(arguments, 0), zx_get(arguments, 1));
-}
-
-static Value constructor_value_type(Value unused, Value args) {
-  (void)unused;
-  (void)args;
-  return zx(ZXV_FUNCTION);
 }
 
 static Value getProxy(void) {
@@ -502,20 +471,6 @@ static void installProxy(Value operations, Value exoticNew, Value exoticState,
       zxv_bind_method(proxy_set_parent, none), zxv_bind_method(proxy_extensible, none),
       zxv_bind_method(proxy_prevent, none), zxv_bind_method(proxy_call, none),
       zxv_bind_method(proxy_construct, none), zxv_bind_method(proxy_value_type, none));
-  Value forward =
-      zx_list(zxv_bind_method(forward_get, none), zxv_bind_method(forward_set, none),
-              zxv_bind_method(forward_key, engine_has),
-              zxv_bind_method(forward_key, engine_own),
-              zxv_bind_method(forward_object, engine_keys),
-              zxv_bind_method(forward_define, none),
-              zxv_bind_method(forward_key, engine_delete),
-              zxv_bind_method(forward_object, engine_prototype),
-              zxv_bind_method(forward_key, engine_set_prototype),
-              zxv_bind_method(forward_object, engine_extensible),
-              zxv_bind_method(forward_object, engine_prevent),
-              zxv_bind_method(constructor_call, none),
-              zxv_bind_method(constructor_construct, none),
-              zxv_bind_method(constructor_value_type, none));
   /* The record takes Function.prototype as its parent and no prototype
    * property, as ProxyConstructor has none. */
   Value record = zx_object();
@@ -525,9 +480,8 @@ static void installProxy(Value operations, Value exoticNew, Value exoticState,
   zxv_define_property(record, zx("name"),
                       zx_props("value", "Proxy", "configurable", 1));
   define_method(record, "revocable", 2, method);
-  proxy_constructor =
-      zxv_invoke(exotic_new, forward, record, zx(KIND_CALLABLE | KIND_CONSTRUCTIBLE),
-                 zx_undefined());
+  proxy_constructor = constructor_new(exotic_new, record, zx_undefined(),
+                                      constructor_call, constructor_construct);
   installed = 1;
 }
 

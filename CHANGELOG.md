@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Supply `Temporal`, with exact totals and the standard function lengths and names.
+- Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.
 - `Iterator` with its helpers, `concat`, `zip` and `zipKeyed` is a C module, linked only when used. Async iterators get `Symbol.asyncDispose` with the async stack.
 - Promises are a C module now: `then`, subclasses and the combinators run over neutral awaitables of the engine.
 - `Array.fromAsync`, `DisposableStack` and `AsyncDisposableStack` are C modules too, linked only when used.

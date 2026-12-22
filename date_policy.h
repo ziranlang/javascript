@@ -17,13 +17,13 @@ static double js_date_make(const double fields[7], ZiranZoneOffset offset,
                            void *context) {
   double v[7];
   for (int i = 0; i < 7; i++) {
-    if (!isfinite(fields[i])) {
-      return NAN;
-    }
     v[i] = trunc(fields[i]);
+    if (v[i] - v[i] != 0) {
+      return NAN; /* Infinite or not a number. */
+    }
   }
   double year = v[0] + floor(v[1] / 12);
-  int month = (int)fmod(v[1], 12);
+  int month = v[1] >= 0 && v[1] < 12 ? (int)v[1] : (int)fmod(v[1], 12);
   if (month < 0) {
     month += 12;
   }
@@ -43,17 +43,17 @@ static int js_date_fields(double time, double offset_seconds, double fields[7]) 
   if (!isfinite(time) || !isfinite(offset_seconds)) {
     return 0;
   }
-  double seconds = floor(time / 1000) + offset_seconds;
+  double whole = floor(time / 1000), seconds = whole + offset_seconds;
   double days = floor(seconds / 86400);
-  double clock = seconds - days * 86400;
+  int clock = (int)(seconds - days * 86400);
   int month, day;
   ziran_civil_from_days(days, &fields[0], &month, &day);
   fields[1] = month - 1;
   fields[2] = day;
-  fields[3] = floor(clock / 3600);
-  fields[4] = floor(clock / 60) - fields[3] * 60;
-  fields[5] = clock - floor(clock / 60) * 60;
-  fields[6] = time - floor(time / 1000) * 1000;
+  fields[3] = clock / 3600;
+  fields[4] = clock / 60 % 60;
+  fields[5] = clock % 60;
+  fields[6] = time - whole * 1000;
   return 1;
 }
 
@@ -90,8 +90,44 @@ static int js_date_digits(JsDateText *input, int count) {
 /* Date Time String Format. Unrecognized text returns NaN; the complete Date
  * adapter additionally owns the required English output round trips. Counted
  * input rejects embedded NUL and never reads beyond a truncated component. */
+static int js_date_pair(const char *text) {
+  int tens = text[0] - '0', ones = text[1] - '0';
+  return tens < 0 || tens > 9 || ones < 0 || ones > 9 ? -10000 : tens * 10 + ones;
+}
+
+/* The two forms toISOString and HTTP interfaces write, read at fixed places:
+ * YYYY-MM-DDTHH:MM:SSZ, also with .mmm. NaN for any other text. */
+static double js_date_fixed(const char *text, size_t length) {
+  if ((length != 20 && length != 24) || text[length - 1] != 'Z' || text[4] != '-' ||
+      text[7] != '-' || text[10] != 'T' || text[13] != ':' || text[16] != ':') {
+    return NAN;
+  }
+  int year = js_date_pair(text) * 100 + js_date_pair(text + 2);
+  int month = js_date_pair(text + 5), day = js_date_pair(text + 8);
+  int hour = js_date_pair(text + 11), minute = js_date_pair(text + 14);
+  int second = js_date_pair(text + 17), millisecond = 0;
+  if (length == 24) {
+    int last = text[22] - '0';
+    millisecond = js_date_pair(text + 20) * 10 + last;
+    if (text[19] != '.' || last < 0 || last > 9) {
+      return NAN;
+    }
+  }
+  if (year < 0 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 ||
+      hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 ||
+      millisecond < 0) {
+    return NAN;
+  }
+  return ziran_days_from_civil(year, month, day) * 86400000 +
+         ((hour * 60 + minute) * 60 + second) * 1000.0 + millisecond;
+}
+
 static double js_date_parse_iso(const char *text, size_t length, ZiranZoneOffset offset,
                                 void *context) {
+  double fixed = js_date_fixed(text, length);
+  if (fixed == fixed) {
+    return fixed;
+  }
   JsDateText input = {text, length, 0};
   int negative = js_date_peek(&input) == '-';
   int extended = negative || js_date_peek(&input) == '+';
@@ -182,6 +218,11 @@ static void js_date_write_digits(char *text, unsigned value, int count) {
   }
 }
 
+static void js_date_write_pair(char *text, int value) {
+  text[0] = (char)('0' + value / 10);
+  text[1] = (char)('0' + value % 10);
+}
+
 /* Returns the exact 24- or 27-byte ISO representation, or zero for invalid
  * time. The adapter chooses the RangeError; this routine never throws. */
 static size_t js_date_iso(double time, char text[27]) {
@@ -197,22 +238,23 @@ static size_t js_date_iso(double time, char text[27]) {
     js_date_write_digits(text + 1, (unsigned)(year < 0 ? -year : year), 6);
     at = 7;
   } else {
-    js_date_write_digits(text, (unsigned)year, 4);
+    js_date_write_pair(text, year / 100);
+    js_date_write_pair(text + 2, year % 100);
   }
-  text[at++] = '-';
-  js_date_write_digits(text + at, (unsigned)fields[1] + 1, 2);
-  at += 2;
-  text[at++] = '-';
-  js_date_write_digits(text + at, (unsigned)fields[2], 2);
-  at += 2;
-  text[at++] = 'T';
-  for (int i = 3; i < 6; i++) {
-    js_date_write_digits(text + at, (unsigned)fields[i], 2);
-    at += 2;
-    text[at++] = i == 5 ? '.' : ':';
-  }
-  js_date_write_digits(text + at, (unsigned)fields[6], 3);
-  at += 3;
+  char *rest = text + at;
+  int millisecond = (int)fields[6];
+  rest[0] = rest[3] = '-';
+  js_date_write_pair(rest + 1, (int)fields[1] + 1);
+  js_date_write_pair(rest + 4, (int)fields[2]);
+  rest[6] = 'T';
+  js_date_write_pair(rest + 7, (int)fields[3]);
+  rest[9] = rest[12] = ':';
+  js_date_write_pair(rest + 10, (int)fields[4]);
+  js_date_write_pair(rest + 13, (int)fields[5]);
+  rest[15] = '.';
+  rest[16] = (char)('0' + millisecond / 100);
+  js_date_write_pair(rest + 17, millisecond % 100);
+  at += 19;
   text[at++] = 'Z';
   return at;
 }

@@ -29,6 +29,10 @@
       "source": "date.c",
       "kind": "library"
     },
+    "temporal": {
+      "source": "temporal.c",
+      "kind": "library"
+    },
     "reflect": {
       "source": "reflect.c",
       "kind": "library"

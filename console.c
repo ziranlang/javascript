@@ -414,6 +414,7 @@ static void installConsole(Value describe, Value integer, Value floating,
 
 /* A later module must not undo a replacement or deletion by user code. */
 static Value installed;
+
 static void installConsoleMember(Value name, Value method) {
   if (zxv_value_type(installed) != ZXV_OBJECT) {
     installed = zx_object();

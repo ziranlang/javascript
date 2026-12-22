@@ -41,38 +41,42 @@ static void close_and_throw(Value iterator, Value error) {
   zxv_throw(error);
 }
 
-static Value to_primitive(Value input, Value primitive_key, int string_hint) {
-  if (object(input)) {
-    Value exotic = zxv_get(input, primitive_key);
-    if (!zxv_same(exotic, zx_null()) && !zxv_same(exotic, zx_undefined())) {
-      if (zxv_value_type(exotic) != ZXV_FUNCTION) {
-        type_error("Symbol.toPrimitive is not callable");
-      }
-      input =
-          zxv_call_receiver(exotic, input, zx_list(string_hint ? "string" : "number"));
-      if (object(input)) {
-        type_error("Cannot convert object to primitive value");
-      }
-    } else {
-      Value receiver = input;
-      int converted = 0;
-      for (int i = 0; i < 2; i++) {
-        Value method = zx_get(receiver, i != string_hint ? "toString" : "valueOf");
-        if (zxv_value_type(method) == ZXV_FUNCTION) {
-          Value result = zxv_call_receiver(method, receiver, zx_array());
-          if (!object(result)) {
-            input = result;
-            converted = 1;
-            break;
-          }
-        }
-      }
-      if (!converted) {
-        type_error("Cannot convert object to primitive value");
+enum { HINT_NUMBER, HINT_STRING, HINT_DEFAULT };
+
+/* OrdinaryToPrimitive: valueOf and toString, in the order the hint asks for. */
+static Value ordinary_primitive(Value receiver, int string_first) {
+  for (int i = 0; i < 2; i++) {
+    Value method = zx_get(receiver, i != string_first ? "toString" : "valueOf");
+    if (zxv_value_type(method) == ZXV_FUNCTION) {
+      Value result = zxv_call_receiver(method, receiver, zx_array());
+      if (!object(result)) {
+        return result;
       }
     }
   }
-  return input;
+  type_error("Cannot convert object to primitive value");
+  return zx_undefined();
+}
+
+static Value to_primitive(Value input, Value primitive_key, int hint) {
+  if (!object(input)) {
+    return input;
+  }
+  Value exotic = zxv_get(input, primitive_key);
+  if (zxv_same(exotic, zx_null()) || zxv_same(exotic, zx_undefined())) {
+    return ordinary_primitive(input, hint == HINT_STRING);
+  }
+  if (zxv_value_type(exotic) != ZXV_FUNCTION) {
+    type_error("Symbol.toPrimitive is not callable");
+  }
+  Value name = zx(hint == HINT_STRING    ? "string"
+                  : hint == HINT_DEFAULT ? "default"
+                                         : "number");
+  Value result = zxv_call_receiver(exotic, input, zx_list(name));
+  if (object(result)) {
+    type_error("Cannot convert object to primitive value");
+  }
+  return result;
 }
 
 static void define_method(Value target, const char *name, int length, Value function) {

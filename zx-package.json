@@ -65,6 +65,10 @@
       "source": "iterator.c",
       "kind": "library"
     },
+    "collection-source": {
+      "source": "collection-source.c",
+      "kind": "library"
+    },
     "collections": {
       "source": "collections.c",
       "kind": "library"

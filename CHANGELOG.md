@@ -5,7 +5,8 @@
 - Dates write the years -99 to 99 with four digits, as in `-0012`.
 - `Object.prototype`'s methods are a C module, kept only where a program can reach them.
 - Supply `Intl`, `toLocaleString` of numbers, `localeCompare` and `normalize`, with every number and date option.
-- Methods of numbers and strings convert other operands, such as objects or `null`, in C modules, linked only when needed.
+- Methods of numbers, strings and arrays take other operands, such as objects or `null`, in C modules, linked only when needed.
+- Array methods on subclasses, proxies and array-like objects follow ECMAScript in a C module. `"x".toLocaleString()` works again.
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Operators on declared numbers and text that may be missing are small functions of their own. Programs don't use them yet.
 - Short decimal texts become numbers many times faster.

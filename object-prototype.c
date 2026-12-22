@@ -94,7 +94,7 @@ static Value to_locale_string(Value unused, Value args) {
   if (nothing(target)) {
     type_error("Object.prototype.toLocaleString called on null or undefined");
   }
-  Value method = zxv_call3(engine_get, target, zx("toString"), target);
+  Value method = zx_get(target, "toString");
   if (!callable(method)) {
     type_error("toString is not a function");
   }

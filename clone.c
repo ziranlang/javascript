@@ -44,13 +44,14 @@ static Value view_buffer, view_offset, view_length, bytes_set;
 static Value data_constructor, data_buffer, data_offset, data_length;
 static Value pattern_constructor, pattern_source, pattern_flags;
 
-/* A copy in progress: each source object and its copy at the same index of two
- * lists, or in a table once there are more than FEW, and the objects nested deeper
- * than NESTED. Those are filled afterwards, one by one, so the depth of the data
- * is not limited by the call stack. */
-enum { SOURCES, COPIES, TABLE, LATER };
+/* A copy in progress: a table and a list that few copies need, then the first source
+ * objects, each before its copy. The table holds the copies from FULL on; no program
+ * code sees a copy early, so the list never finds one as a source. LATER lists the
+ * objects nested deeper than NESTED. Those are filled afterwards, one by one, so the
+ * depth of the data is not limited by the call stack. */
+enum { TABLE, LATER, COPIES };
 
-enum { FEW = 16, NESTED = 40 };
+enum { FULL = COPIES + 32, NESTED = 40 };
 
 static Value copy_value(Value value, Value job, int depth);
 
@@ -90,42 +91,35 @@ static void refuse_value(Value value) {
   refuse(zx_join("[object ", zxv_is_string(name) ? name : zx("Object"), "]"));
 }
 
-static Value new_job(void) {
-  return zx_list(zx_array(), zx_array(), zx_undefined(), zx_undefined());
-}
-
 static Value recall(Value job, Value value) {
-  Value table = zx_get(job, TABLE);
-  if (!missing(table)) {
-    return zxv_call_this(map_get, table, zx_list(value));
+  double at = zxv_index(job, value, COPIES);
+  if (at >= 0) {
+    return zx_get(job, at + 1);
   }
-  double at = zxv_index(zx_get(job, SOURCES), value, 0);
-  return at < 0 ? zx_undefined() : zx_get(zx_get(job, COPIES), at);
+  Value table = zx_get(job, TABLE);
+  return zxv_same(table, zx_undefined())
+             ? table
+             : zxv_call_this(map_get, table, zx_list(value));
 }
 
 static void remember(Value job, Value value, Value copy) {
+  if (zx_length(job) < FULL) {
+    zxv_append(job, value);
+    zxv_append(job, copy);
+    return;
+  }
   Value table = zx_get(job, TABLE);
-  if (missing(table)) {
-    Value sources = zx_get(job, SOURCES), copies = zx_get(job, COPIES);
-    if (zx_length(sources) < FEW) {
-      zxv_append(sources, value);
-      zxv_append(copies, copy);
-      return;
-    }
+  if (zxv_same(table, zx_undefined())) {
     table = zxv_new_map(zx_undefined());
     zx_set(job, TABLE, table);
-    for (int i = 0; i < FEW; i++) {
-      zxv_call_this(map_set, table, zx_list(zx_get(sources, i), zx_get(copies, i)));
-    }
   }
   zxv_call_this(map_set, table, zx_list(value, copy));
 }
 
 /* Numbers, texts and booleans are their own copies. */
-static int plain(Value value) {
-  int type = (int)zxv_value_type(value);
-  return type == ZXV_NUMBER || type == ZXV_STRING || type == ZXV_BOOLEAN;
-}
+typedef char
+    plain_kinds[ZXV_NUMBER == 1 && ZXV_BOOLEAN == 2 && ZXV_STRING == 3 ? 1 : -1];
+#define plain(value) ((unsigned)(int)zxv_value_type(value) - ZXV_NUMBER < 3)
 
 #define COPY(value, job, depth) (plain(value) ? (value) : copy_value(value, job, depth))
 
@@ -145,14 +139,20 @@ static void create(Value copy, Value key, Value value) {
  * remove a later property. */
 static void fill_record(Value value, Value copy, Value job, int depth) {
   Value keys = zxv_own_keys(value);
-  double count = zx_length(keys);
-  for (double i = 0; i < count; i++) {
-    Value key = zx_get(keys, i), field = zxv_property_get(value, key, value);
-    if (plain(field)) {
+  int count = (int)zx_length(keys);
+  for (int i = 0; i < count; i++) {
+    Value key = zx_get(keys, i), field = zx_get(value, key);
+    if (!plain(field)) {
+      if (zxv_same(field, zx_undefined()) &&
+          !object(zxv_call2(descriptor_of, value, key))) {
+        continue;
+      }
+      field = copy_value(field, job, depth);
+    }
+    if (zxv_property_has(copy, key)) {
       create(copy, key, field);
-    } else if (!zxv_same(field, zx_undefined()) ||
-               object(zxv_call2(descriptor_of, value, key))) {
-      create(copy, key, copy_value(field, job, depth));
+    } else {
+      zxv_set(copy, key, field);
     }
   }
 }
@@ -190,7 +190,9 @@ static void fill_array(Value value, Value copy, Value job, int depth) {
     }
     zxv_append(copy, copy_value(item, job, depth));
   }
-  zxv_property_set(copy, zx("length"), zx(length), copy);
+  if (zx_length(copy) != length) {
+    zxv_property_set(copy, zx("length"), zx(length), copy);
+  }
   if (!dense || zx_length(keys) != length + 1) {
     double from = dense ? length : 0;
     Value rest = from ? zxv_range(keys, from, zx_length(keys) - from) : keys;
@@ -403,7 +405,7 @@ static Value copy_value(Value value, Value job, int depth) {
     return value;
   }
   Value copy = recall(job, value);
-  if (!missing(copy)) {
+  if (!zxv_same(copy, zx_undefined())) {
     return copy;
   }
   int kind = WHOLE;
@@ -426,7 +428,8 @@ static Value copy_all(Value value) {
   if (plain(value)) {
     return value;
   }
-  Value job = new_job(), copy = copy_value(value, job, 0), later = zx_get(job, LATER);
+  Value job = zx_list(zx_undefined(), zx_undefined()), copy = copy_value(value, job, 0),
+        later = zx_get(job, LATER);
   while (!missing(later) && zx_length(later)) {
     Value last = zx_get(zxv_splice(later, zx_length(later) - 1, 1, zx_undefined()), 0);
     fill(zx_get(last, 0), zx_get(last, 1), (int)zx_number(zx_get(last, 2)), job, 1);

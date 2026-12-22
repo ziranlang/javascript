@@ -37,6 +37,17 @@ the three prototypes before any other adapter of this package. A prototype that
 already has the method as its own property keeps it, such as a browser's own.
 `BigInt.prototype.toLocaleString` stays with the engine's locale formatting.
 
+## Function methods
+
+`ziran/javascript/function` defines `call`, `apply`, `bind` and `toString` of
+`Function.prototype`. `call` and `apply` call through the engine's `CALL_THIS`.
+`bind` makes the engine's bound function with `BIND`, which also constructs and
+answers `instanceof` for its target, and gives it ECMAScript's `length` and
+`bound` name. `toString` writes the native function form, because the engine
+keeps no source text. The compiler links it into programs that can reach these
+methods and calls `installFunction` once with `Function.prototype`. A method the
+prototype already has, as in a browser, stays.
+
 ## Promise
 
 `ziran/javascript/promise` implements `Promise` over the engine's awaitables. An

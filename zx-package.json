@@ -57,6 +57,10 @@
       "source": "primitive.c",
       "kind": "library"
     },
+    "function": {
+      "source": "function.c",
+      "kind": "library"
+    },
     "array-async": {
       "source": "array-async.c",
       "kind": "library"

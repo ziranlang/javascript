@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Operators on declared numbers and text that may be missing are small functions of their own. Programs don't use them yet.
 - Short decimal texts become numbers many times faster.
 - The operators' rules for objects, strings, BigInts and symbols are a C module. Programs don't use it yet.

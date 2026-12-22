@@ -65,6 +65,9 @@ static int symbol(Value value) {
 /* ToPropertyKey: a symbol stays a symbol, every other primitive becomes
  * its string. Object keys convert with the string hint first. */
 static Value property_key(Value input) {
+  if (zxv_is_string(input)) {
+    return input;
+  }
   Value key = to_primitive(input, primitive_key, 1);
   return symbol(key) ? key : zx_text(key);
 }

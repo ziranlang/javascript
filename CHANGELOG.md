@@ -45,3 +45,5 @@
 - Preserve realm and package identity, bound/proxy receivers and exact sum
   iterator closing. Verify source and saved-image behavior on interpreter,
   native, portable Node and Chromium backends.
+- Provide direct `Math` and `Reflect` calls which still honour a replaced method.
+- `Math.pow` always returns the ordinary NaN.

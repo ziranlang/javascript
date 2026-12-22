@@ -22,26 +22,32 @@ static int present(Value args, int index) {
   return zx_length(args) > index;
 }
 
-static Value target_object(Value args, const char *message) {
-  Value target = argument(args, 0);
+static Value checked(Value target, const char *message) {
   if (!object(target)) {
     type_error(message);
   }
   return target;
 }
 
+static Value target_object(Value args, const char *message) {
+  return checked(argument(args, 0), message);
+}
+
 static Value result(Value outcome) {
   return zx_bool(zx_truth(outcome));
 }
 
-static Value reflect_apply(Value unused, Value args) {
-  (void)unused;
-  Value target = argument(args, 0);
+static Value apply(Value target, Value receiver, Value arguments) {
   if (!callable(target)) {
     type_error("Reflect.apply target is not callable");
   }
-  Value list = array_like_list(argument(args, 2), 0);
-  return zxv_call3(engine_call, target, argument(args, 1), list);
+  Value list = array_like_list(arguments, 0);
+  return zxv_call3(engine_call, target, receiver, list);
+}
+
+static Value reflect_apply(Value unused, Value args) {
+  (void)unused;
+  return apply(argument(args, 0), argument(args, 1), argument(args, 2));
 }
 
 static Value reflect_construct(Value unused, Value args) {
@@ -78,12 +84,15 @@ static Value reflect_delete(Value unused, Value args) {
   return result(zxv_call2(engine_delete, target, property_key(argument(args, 1))));
 }
 
+static Value get(Value target, Value name, Value receiver) {
+  checked(target, "Reflect.get called on non-object");
+  return zxv_call3(engine_get, target, property_key(name), receiver);
+}
+
 static Value reflect_get(Value unused, Value args) {
   (void)unused;
-  Value target = target_object(args, "Reflect.get called on non-object");
-  Value key = property_key(argument(args, 1));
-  Value receiver = present(args, 2) ? argument(args, 2) : target;
-  return zxv_call3(engine_get, target, key, receiver);
+  Value target = argument(args, 0);
+  return get(target, argument(args, 1), present(args, 2) ? argument(args, 2) : target);
 }
 
 static Value reflect_descriptor(Value unused, Value args) {
@@ -99,10 +108,14 @@ static Value reflect_prototype(Value unused, Value args) {
   return zxv_call1(engine_prototype, target);
 }
 
+static Value has(Value target, Value name) {
+  checked(target, "Reflect.has called on non-object");
+  return result(zxv_call2(engine_has, target, property_key(name)));
+}
+
 static Value reflect_has(Value unused, Value args) {
   (void)unused;
-  Value target = target_object(args, "Reflect.has called on non-object");
-  return result(zxv_call2(engine_has, target, property_key(argument(args, 1))));
+  return has(argument(args, 0), argument(args, 1));
 }
 
 static Value reflect_extensible(Value unused, Value args) {
@@ -123,13 +136,16 @@ static Value reflect_prevent(Value unused, Value args) {
   return result(zxv_call1(engine_prevent, target));
 }
 
+static Value set(Value target, Value name, Value value, Value receiver) {
+  checked(target, "Reflect.set called on non-object");
+  return result(zxv_invoke(engine_set, target, property_key(name), value, receiver));
+}
+
 static Value reflect_set(Value unused, Value args) {
   (void)unused;
-  Value target = target_object(args, "Reflect.set called on non-object");
-  Value key = property_key(argument(args, 1));
-  Value value = argument(args, 2);
-  Value receiver = present(args, 3) ? argument(args, 3) : target;
-  return result(zxv_invoke(engine_set, target, key, value, receiver));
+  Value target = argument(args, 0);
+  return set(target, argument(args, 1), argument(args, 2),
+             present(args, 3) ? argument(args, 3) : target);
 }
 
 static Value reflect_set_prototype(Value unused, Value args) {
@@ -140,6 +156,43 @@ static Value reflect_set_prototype(Value unused, Value args) {
     type_error("Object prototype may only be an Object or null");
   }
   return result(zxv_call2(engine_set_prototype, target, prototype));
+}
+
+/* The compiler calls these for Reflect.name(...) without an argument list. A
+ * program may still replace the method, so each call compares it first. */
+static Value original_get, original_has, original_set, original_apply;
+
+static Value replaced(Value method, Value args) {
+  if (zxv_value_type(method) != ZXV_FUNCTION) {
+    type_error("value is not callable");
+  }
+  return zxv_call_receiver(method, reflect_namespace, args);
+}
+
+static Value direct_get(Value target, Value name) {
+  Value method = zx_get(reflect_namespace, "get");
+  return zxv_same(method, original_get) ? get(target, name, target)
+                                        : replaced(method, zx_list(target, name));
+}
+
+static Value direct_has(Value target, Value name) {
+  Value method = zx_get(reflect_namespace, "has");
+  return zxv_same(method, original_has) ? has(target, name)
+                                        : replaced(method, zx_list(target, name));
+}
+
+static Value direct_set(Value target, Value name, Value value) {
+  Value method = zx_get(reflect_namespace, "set");
+  return zxv_same(method, original_set)
+             ? set(target, name, value, target)
+             : replaced(method, zx_list(target, name, value));
+}
+
+static Value direct_apply(Value target, Value receiver, Value arguments) {
+  Value method = zx_get(reflect_namespace, "apply");
+  return zxv_same(method, original_apply)
+             ? apply(target, receiver, arguments)
+             : replaced(method, zx_list(target, receiver, arguments));
 }
 
 static Value getReflect(void) {
@@ -173,6 +226,10 @@ static void installReflect(Value operations, Value tagKey, Value primitiveKey) {
   define_method(reflect, "setPrototypeOf", 2,
                 zxv_bind_method(reflect_set_prototype, none));
   zxv_define_property(reflect, tagKey, zx_props("value", "Reflect", "configurable", 1));
+  original_get = zx_get(reflect, "get");
+  original_has = zx_get(reflect, "has");
+  original_set = zx_get(reflect, "set");
+  original_apply = zx_get(reflect, "apply");
   installed = 1;
 }
 
@@ -180,4 +237,8 @@ static void zx_module_init(void) {
   reflect_namespace = zx_object();
   zxv_export("getReflect", zxv_callback(getReflect));
   zxv_export("installReflect", zxv_callback(installReflect));
+  zxv_export("direct_get", zxv_callback(direct_get));
+  zxv_export("direct_has", zxv_callback(direct_has));
+  zxv_export("direct_set", zxv_callback(direct_set));
+  zxv_export("direct_apply", zxv_callback(direct_apply));
 }

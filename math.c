@@ -102,13 +102,112 @@ static Value numeric_method(Value context, Value args) {
                  ? to_number(zx_get(args, 1), key)
                  : NAN;
   if (operation == ZIRAN_POW && (isnan(y) || ((x == 1 || x == -1) && isinf(y)))) {
-    return zx(NAN);
+    return zx(ziran_canonical_nan(NAN));
   }
   return zx(ziran_scalar(operation, x, y));
 }
 
 static int installed;
-static Value math_namespace;
+static Value math_namespace, primitive_key, original_random;
+
+/* The compiler calls these for Math.name(x) without building an argument list.
+ * A program may still replace the method, so each call compares it with the
+ * original first. The host functions run the shared scalar core, so results have
+ * the same bits as numeric_method; the rest is written out for speed. */
+static Value replaced(Value method, Value args) {
+  if (zxv_value_type(method) != ZXV_FUNCTION) {
+    type_error("value is not callable");
+  }
+  return zxv_call_receiver(method, math_namespace, args);
+}
+
+#define NUMBER(value)                                                                  \
+  (zxv_is_number(value) ? zxv_as_number(value) : to_number(value, primitive_key))
+/* ToUint32, with a short path for the usual range. */
+#define WORD(x)                                                                        \
+  ((x) >= 0 && (x) <= 4294967295.0    ? (uint32_t)(x)                                  \
+   : (x) >= -2147483648.0 && (x) <= 0 ? (uint32_t)(int32_t)(x)                         \
+                                      : ziran_modulo_u32(x))
+
+/* NAN itself can be negative, depending on the host. */
+#define QUIET_NAN ziran_canonical_nan(NAN)
+
+#define UNARY_METHODS(X)                                                               \
+  X(abs, x != x ? QUIET_NAN : fabs(x))                                                 \
+  X(acos, acos(x))                                                                     \
+  X(acosh, acosh(x))                                                                   \
+  X(asin, asin(x))                                                                     \
+  X(asinh, asinh(x))                                                                   \
+  X(atan, atan(x))                                                                     \
+  X(atanh, atanh(x))                                                                   \
+  X(cbrt, cbrt(x))                                                                     \
+  X(ceil, ceil(x))                                                                     \
+  X(clz32, ziran_clz32(WORD(x)))                                                       \
+  X(cos, cos(x))                                                                       \
+  X(cosh, cosh(x))                                                                     \
+  X(exp, exp(x))                                                                       \
+  X(expm1, expm1(x))                                                                   \
+  X(floor, floor(x))                                                                   \
+  X(fround, x != x ? QUIET_NAN : (double)(float)x)                                     \
+  X(f16round, ziran_scalar(ZIRAN_F16ROUND, x, NAN))                                    \
+  X(log, log(x))                                                                       \
+  X(log10, log10(x))                                                                   \
+  X(log1p, log1p(x))                                                                   \
+  X(log2, log2(x))                                                                     \
+  X(round, x != x ? QUIET_NAN : ziran_round_half_up(x))                                \
+  X(sign, x != x ? QUIET_NAN : x > 0 ? 1 : x < 0 ? -1 : x)                             \
+  X(sin, sin(x))                                                                       \
+  X(sinh, sinh(x))                                                                     \
+  X(sqrt, sqrt(x))                                                                     \
+  X(tan, tan(x))                                                                       \
+  X(tanh, tanh(x))                                                                     \
+  X(trunc, trunc(x))
+
+#define BINARY_METHODS(X)                                                              \
+  X(atan2, atan2(x, y))                                                                \
+  X(hypot, hypot(x, y))                                                                \
+  X(imul, (double)(int32_t)(WORD(x) * WORD(y)))                                        \
+  X(max, x != x || y != y                             ? QUIET_NAN                      \
+         : x > y || (x == 0 && y == 0 && !signbit(x)) ? x                              \
+                                                      : y)                             \
+  X(min, x != x || y != y                            ? QUIET_NAN                       \
+         : x < y || (x == 0 && y == 0 && signbit(x)) ? x                               \
+                                                     : y)                              \
+  X(pow, y != y || ((x == 1 || x == -1) && isinf(y)) ? QUIET_NAN : pow(x, y))
+
+#define DIRECT_UNARY(name, result)                                                     \
+  static Value original_##name;                                                        \
+  static Value direct_##name(Value input) {                                            \
+    Value method = zx_get(math_namespace, #name);                                      \
+    if (!zxv_same(method, original_##name)) {                                          \
+      return replaced(method, zx_list(input));                                         \
+    }                                                                                  \
+    double x = NUMBER(input);                                                          \
+    return zx(result);                                                                 \
+  }
+
+#define DIRECT_BINARY(name, result)                                                    \
+  static Value original_##name;                                                        \
+  static Value direct_##name(Value first, Value second) {                              \
+    Value method = zx_get(math_namespace, #name);                                      \
+    if (!zxv_same(method, original_##name)) {                                          \
+      return replaced(method, zx_list(first, second));                                 \
+    }                                                                                  \
+    double x = NUMBER(first);                                                          \
+    double y = NUMBER(second);                                                         \
+    return zx(result);                                                                 \
+  }
+
+UNARY_METHODS(DIRECT_UNARY)
+BINARY_METHODS(DIRECT_BINARY)
+
+static Value direct_random(void) {
+  Value method = zx_get(math_namespace, "random");
+  if (!zxv_same(method, original_random)) {
+    return replaced(method, zx_array());
+  }
+  return random_method(zx_undefined(), zx_undefined());
+}
 
 static Value getMath(void) {
   return math_namespace;
@@ -119,6 +218,7 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
     return;
   }
   Value math = math_namespace;
+  primitive_key = primitiveKey;
   static const char *const names[] = {
       "abs",   "acos",   "acosh",    "asin", "asinh", "atan",  "atanh",
       "cbrt",  "ceil",   "clz32",    "cos",  "cosh",  "exp",   "expm1",
@@ -131,6 +231,10 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
                   zxv_bind_method(numeric_method, context));
   }
   define_method(math, "random", 0, zxv_bind_method(random_method, zx_undefined()));
+#define KEEP_ORIGINAL(name, result) original_##name = zx_get(math, #name);
+  UNARY_METHODS(KEEP_ORIGINAL)
+  BINARY_METHODS(KEEP_ORIGINAL)
+  original_random = zx_get(math, "random");
   define_method(math, "sumPrecise", 1, createSumPrecise(iteratorKey));
   static const char *const constants[] = {"E",     "LN10", "LN2",     "LOG10E",
                                           "LOG2E", "PI",   "SQRT1_2", "SQRT2"};
@@ -149,4 +253,9 @@ static void zx_module_init(void) {
   zxv_export("getMath", zxv_callback(getMath));
   zxv_export("createSumPrecise", zxv_callback(createSumPrecise));
   zxv_export("installMath", zxv_callback(installMath));
+#define EXPORT_DIRECT(name, result)                                                    \
+  zxv_export("direct_" #name, zxv_callback(direct_##name));
+  UNARY_METHODS(EXPORT_DIRECT)
+  BINARY_METHODS(EXPORT_DIRECT)
+  zxv_export("direct_random", zxv_callback(direct_random));
 }

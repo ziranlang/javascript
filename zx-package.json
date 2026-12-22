@@ -73,6 +73,10 @@
       "source": "string-methods.c",
       "kind": "library"
     },
+    "array-methods": {
+      "source": "array-methods.c",
+      "kind": "library"
+    },
     "primitive": {
       "source": "primitive.c",
       "kind": "library"

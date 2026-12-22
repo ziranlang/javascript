@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `JSON.stringify` raises an error for bytes that are not text instead of writing other characters.
 - Export console methods independently and install each requested method once.
 
 - Add portable console formatting, object inspection and separate standard streams.

@@ -151,8 +151,14 @@ static Value is_raw_json(Value unused, Value args) {
 static void quote(ZxRope *out, Value text) {
   zx_rope_append(out, zx("\""));
   double length = zxv_length(text);
+  int bytes = zxv_is_bytes(text);
   for (double i = 0; i < length; i++) {
     unsigned c = (unsigned)zxv_char_code(text, i);
+    if (bytes && c > 127) {
+      /* A byte string that were text would have arrived as text. */
+      zxv_throw(zxv_type_error(
+          zx("JSON holds text; pass bytes that are not UTF-8 as an array of numbers")));
+    }
     const char *escape = c == 8    ? "\\b"
                          : c == 9  ? "\\t"
                          : c == 10 ? "\\n"

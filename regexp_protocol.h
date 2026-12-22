@@ -53,6 +53,20 @@ static Value rx_plain(Value pattern) {
   return own_exec(pattern, rx_get(pattern, "exec"));
 }
 
+/* The same where all matches are taken at once: only when the FLAGS that the program
+ * sees are those of the pattern. */
+static Value rx_plain_with(Value pattern, Value flags) {
+  Value state = rx_plain(pattern);
+  if (zxv_same(state, zx_undefined())) {
+    return state;
+  }
+  int mode = shape(state);
+  return rx_has_flag(flags, 'g') == !!(mode & RX_GLOBAL) &&
+                 rx_unicode(flags) == !!(mode & (RX_UNICODE | RX_SETS))
+             ? state
+             : zx_undefined();
+}
+
 /* exec is read again for each match: a program may change it in between. */
 static Value rx_run(Value pattern, Value input) {
   Value exec = rx_get(pattern, "exec"), state = own_exec(pattern, exec);
@@ -125,7 +139,7 @@ static Value rx_match(Value pattern, Value input) {
     return rx_run(pattern, input);
   }
   rx_put(pattern, "lastIndex", zx(0));
-  Value state = rx_plain(pattern), matches;
+  Value state = rx_plain_with(pattern, flags), matches;
   if (zxv_same(state, zx_undefined())) {
     matches = rx_collect(pattern, input, 1, rx_unicode(flags));
     for (int i = 0; i < zx_length(matches); i++) {
@@ -372,7 +386,7 @@ static Value rx_replace(Value pattern, Value input, Value replacement) {
   if (global) {
     rx_put(pattern, "lastIndex", zx(0));
   }
-  Value state = rx_plain(pattern), output = zx("");
+  Value state = rx_plain_with(pattern, flags), output = zx("");
   int plain = !zxv_same(state, zx_undefined());
   Value matches = plain ? rx_offsets(pattern, state, input, global)
                         : rx_collect(pattern, input, global, unicode);

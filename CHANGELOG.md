@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- `Boolean`, `Symbol` and `BigInt` prototype methods are a C module now, linked only into programs that can reach them.
-- Creating and changing dates takes about half the time.
+- Short decimal texts become numbers many times faster.
 - The operators' rules for objects, strings, BigInts and symbols are a C module. Programs don't use it yet.
 - Supply `Temporal`, with exact totals and the standard function lengths and names.
 - Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.

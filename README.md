@@ -43,6 +43,8 @@ well-known symbols, such as `Symbol.iterator`, as fixed properties, and `for` an
 itself or one of these properties through it; a property the function already
 has stays.
 
+`function-prototype`: `functionPrototype` and `generatorPrototype` make the object a function or generator gets as its lazy `prototype` member.
+
 `object-statics`: `installObjectStatics` gives the `Object` function its static methods, such as
 `Object.keys`, each with its `name` and `length`. The compiler calls them directly
 where it names them, and calls this only in programs that read one as a value or

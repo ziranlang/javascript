@@ -122,7 +122,7 @@ static const DateMethod methods[] = {PART("FullYear", YEAR, 3),
 
 static int installed;
 /* The key only this module holds, and the operations the frontend supplies. */
-static Value state_key, state_set, state_get, local_time, make_instant;
+static Value state_key, state_set, state_get, date_name, local_time, make_instant;
 static Value date_prototype, date_constructor;
 
 /* The parts of the host's local time, in the order of the fields. */
@@ -138,8 +138,8 @@ static Value local_part(double seconds, int part) {
 static double zone_offset(void *unused, double utc) {
   (void)unused;
   double limit = 8640000000000.0;
-  Value offset = local_part(fmin(limit, fmax(-limit, utc)), LOCAL_OFFSET);
-  return -round(zxv_as_number(offset) * 60);
+  utc = utc > limit ? limit : utc < -limit ? -limit : utc;
+  return -floor(zxv_as_number(local_part(utc, LOCAL_OFFSET)) * 60 + 0.5);
 }
 
 /* The time of a Date, or 0 without storing one. The engine compares the key by
@@ -155,7 +155,7 @@ static int date_time(Value value, double *time) {
 
 static Value store_time(Value date, double time) {
   Value value = zx(time);
-  zxv_invoke(state_set, date, state_key, zx("Date"), value);
+  zxv_invoke(state_set, date, state_key, date_name, value);
   return value;
 }
 
@@ -215,12 +215,18 @@ static double parse_text(Value text) {
   return js_date_parse(bytes, count, zone_offset, NULL);
 }
 
+static double number_at(Value args, int i) {
+  Value value = zx_get(args, i);
+  return zxv_value_type(value) == ZXV_NUMBER ? zxv_as_number(value)
+                                             : to_number(value, primitive_key);
+}
+
 /* The fields a constructor or Date.UTC receives, converted in order. */
 static double time_from(Value args, int utc) {
   double fields[7] = {NAN, 0, 1, 0, 0, 0, 0};
   int count = (int)fmin(7, zx_length(args));
   for (int i = 0; i < count; i++) {
-    fields[i] = to_number(zx_get(args, i), primitive_key);
+    fields[i] = number_at(args, i);
   }
   double year = trunc(fields[0]);
   if (year >= 0 && year <= 99) {
@@ -303,7 +309,7 @@ static Value set_field(const DateMethod *method, Value date, double time, Value 
   double fields[7] = {1970, 0, 1, 0, 0, 0, 0}, values[4] = {NAN};
   int count = (int)fmin(method->length, zx_length(args) - 1);
   for (int i = 0; i < count; i++) {
-    values[i] = to_number(zx_get(args, i + 1), primitive_key);
+    values[i] = number_at(args, i + 1);
   }
   if (!split(time, method->utc, fields) && method->field != YEAR) {
     return zx(NAN);
@@ -427,10 +433,8 @@ static double constructed_time(Value args) {
 }
 
 static Value date_with(double time, Value prototype) {
-  Value date = zx_object();
-  zxv_call2(engine_set_prototype, date, prototype);
-  store_time(date, time);
-  return date;
+  return zxv_invoke(state_set, zx_undefined(), state_key, date_name, zxv_number(time),
+                    prototype);
 }
 
 /* `new Date(...)` where the frontend knows the constructor. */
@@ -482,6 +486,7 @@ static void installDate(Value operations, Value exoticNew, Value stateSet,
   }
   engine_install(operations, primitiveKey);
   state_key = zx_object();
+  date_name = zx("Date");
   state_set = stateSet;
   state_get = stateGet;
   local_time = localTime;

@@ -15,22 +15,21 @@ static double js_date_clip(double time) {
 
 static double js_date_make(const double fields[7], ZiranZoneOffset offset,
                            void *context) {
-  double v[7];
-  for (int i = 0; i < 7; i++) {
-    v[i] = trunc(fields[i]);
-    if (v[i] - v[i] != 0) {
-      return NAN; /* Infinite or not a number. */
-    }
+  double year = trunc(fields[0]), months = trunc(fields[1]), day = trunc(fields[2]);
+  double clock = trunc(fields[3]) * 3600000 + trunc(fields[4]) * 60000 +
+                 trunc(fields[5]) * 1000 + trunc(fields[6]);
+  double sum = year + months + day + clock;
+  if (sum - sum != 0) {
+    return NAN; /* A field is infinite or not a number. */
   }
-  double year = v[0] + floor(v[1] / 12);
-  int month = v[1] >= 0 && v[1] < 12 ? (int)v[1] : (int)fmod(v[1], 12);
-  if (month < 0) {
-    month += 12;
+  int month = (int)months;
+  if (months < 0 || months >= 12) {
+    year += floor(months / 12);
+    month = (int)fmod(months, 12);
+    month += month < 0 ? 12 : 0;
   }
-  double days = ziran_days_from_civil(year, month + 1, v[2]);
-  double clock = v[3] * 3600000 + v[4] * 60000 + v[5] * 1000 + v[6];
-  double time = days * 86400000 + clock;
-  if (!offset || !isfinite(time) || fabs(time) > 8640000086400000.0) {
+  double time = ziran_days_from_civil(year, month + 1, day) * 86400000 + clock;
+  if (!offset || !(time >= -8640000086400000.0 && time <= 8640000086400000.0)) {
     return js_date_clip(time);
   }
   double seconds = floor(time / 1000);

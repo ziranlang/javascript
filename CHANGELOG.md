@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Creating and changing dates takes about half the time.
 - Supply `Temporal`, with exact totals and the standard function lengths and names.
 - Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.
 - `Iterator` with its helpers, `concat`, `zip` and `zipKeyed` is a C module, linked only when used. Async iterators get `Symbol.asyncDispose` with the async stack.

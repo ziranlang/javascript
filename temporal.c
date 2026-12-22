@@ -110,11 +110,8 @@ static Value temporal_create(int kind, const void *source) {
     state[count++] = zxv_number(t->offset);
     state[count++] = zxv_number(t->utc);
   }
-  Value made = zx_object();
-  zxv_call2(engine_set_prototype, made, zx_get(prototypes, kind));
-  zxv_invoke(state_set, made, state_key, zx(temporal_names[kind]),
-             zxv_array_from(state, (unsigned)count));
-  return made;
+  return zxv_invoke(state_set, zx_undefined(), state_key, zx(temporal_names[kind]),
+                    zxv_array_from(state, (unsigned)count), zx_get(prototypes, kind));
 }
 
 static int copy_arguments(Value *out, int capacity, Value call, int from) {

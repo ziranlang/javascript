@@ -170,26 +170,30 @@ typedef struct {
 } Frame;
 
 /* The output is UTF-8 in a block of the caller's frame. A full block becomes a
- * string, so nothing is left to free when a getter throws. Text that UTF-8 can't
- * carry, from rawJSON() or an indent, joins those strings directly. */
-enum { ROOM = 16384, SMALL = 2048 };
+ * string, so nothing is left to free when a getter throws, and the strings are
+ * joined once at the end. Text that UTF-8 can't carry, from rawJSON() or an
+ * indent, stands between those strings as it is. */
+enum { ROOM = 16384, SMALL = 2048, GAP = 32 };
 
 typedef struct {
   unsigned char *bytes;
   size_t length;
   Frame *frames;
-  Value replacer, keys, gap, done, to_json;
-  int indented, replaced, has_done;
+  Value replacer, keys, gap, parts, to_json;
+  int indented, replaced, flushes, gap_size;
+  char gap_bytes[GAP];
 } Writer;
 
-static void join(Writer *w, Value text) {
-  w->done = w->has_done ? zxv_concat(w->done, text) : text;
-  w->has_done = 1;
+static void add_part(Writer *w, Value text) {
+  if (!w->flushes++) {
+    w->parts = zx_array();
+  }
+  zxv_append(w->parts, text);
 }
 
 static void flush(Writer *w) {
   if (w->length) {
-    join(w, zxv_string_from_utf8(w->bytes, (unsigned)w->length));
+    add_part(w, zxv_string_from_utf8(w->bytes, (unsigned)w->length));
     w->length = 0;
   }
 }
@@ -211,7 +215,7 @@ static void put_byte(Writer *w, unsigned c) {
 
 static void put_text(Writer *w, Value text) {
   flush(w);
-  join(w, text);
+  add_part(w, text);
 }
 
 /* An escape for a quote, a backslash or a control; gives its size. */
@@ -450,7 +454,11 @@ static void indent(Writer *w, int depth) {
   if (w->indented) {
     put_byte(w, '\n');
     for (int i = 0; i < depth; i++) {
-      put_text(w, w->gap);
+      if (w->gap_size) {
+        put(w, w->gap_bytes, (size_t)w->gap_size);
+      } else {
+        put_text(w, w->gap);
+      }
     }
   }
 }
@@ -459,11 +467,11 @@ static void write_name(Writer *w, int slot, Value key) {
   if (w->length + SMALL > ROOM) {
     flush(w);
   }
-  Value done = w->done;
+  int flushes = w->flushes;
   size_t before = w->length;
   quote(w, key);
   size_t size = w->length - before;
-  if (w->length > before && size <= NAME_ROOM && zxv_same(done, w->done)) {
+  if (w->length > before && size <= NAME_ROOM && flushes == w->flushes) {
     memcpy(name_bytes[slot], w->bytes + before, size);
     name_keys[slot] = key;
     name_sizes[slot] = (int)size;
@@ -589,8 +597,8 @@ static Value stringify(Value unused, Value args) {
   unsigned char block[ROOM];
   w.bytes = block;
   w.length = 0;
-  w.done = zx("");
-  w.has_done = 0;
+  w.parts = zx_undefined();
+  w.flushes = 0;
   w.to_json = zx("toJSON");
   Frame frames[DEPTH];
   w.frames = frames;
@@ -633,6 +641,17 @@ static Value stringify(Value unused, Value args) {
   }
   w.replaced = zxv_value_type(w.replacer) == ZXV_FUNCTION;
   w.indented = zxv_length(w.gap) != 0;
+  w.gap_size = 0;
+  if (w.indented) {
+    char *bytes = zxv_utf8(w.gap);
+    size_t size = strlen(bytes);
+    /* At most ten characters. A zero or a lone surrogate stays a string. */
+    if (size < GAP && zxv_same(zxv_string_from_utf8(bytes, (unsigned)size), w.gap)) {
+      memcpy(w.gap_bytes, bytes, size);
+      w.gap_size = (int)size;
+    }
+    free(bytes);
+  }
   Value value = zx_get(args, 0), holder = zx_undefined();
   if (w.replaced) {
     holder = zx_object();
@@ -645,8 +664,11 @@ static Value stringify(Value unused, Value args) {
   if (!write_simple(&w, value)) {
     write_container(&w, value);
   }
-  Value text = zxv_string_from_utf8(block, (unsigned)w.length);
-  return w.has_done ? zxv_concat(w.done, text) : text;
+  if (!w.flushes) {
+    return zxv_string_from_utf8(block, (unsigned)w.length);
+  }
+  flush(&w);
+  return zxv_join_items(w.parts, zx(""));
 }
 
 static void installJSON(Value primitiveKey, Value tag, Value syntaxError, Value freeze,

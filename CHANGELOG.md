@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `JSON.stringify` joins large output once instead of at every 16 KB, and writes an indent without joining strings.
 - `structuredClone` is a C module and copies errors, patterns, boxed values, BigInt and array holes too.
 - `RegExp` is a C module over the engine's neutral patterns, linked in parts. Programs use it once the compiler switches over.
 - The `Symbol` function's own properties, the well-known symbols, `for` and `keyFor`, are defined here, kept only where a program can reach them.

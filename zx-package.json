@@ -57,6 +57,10 @@
       "source": "disposable.c",
       "kind": "library"
     },
+    "operators": {
+      "source": "operators.c",
+      "kind": "library"
+    },
     "async-disposable": {
       "source": "async-disposable.c",
       "kind": "library"

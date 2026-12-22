@@ -65,6 +65,10 @@
       "source": "disposable.c",
       "kind": "library"
     },
+    "operands": {
+      "source": "operands.c",
+      "kind": "library"
+    },
     "operators": {
       "source": "operators.c",
       "kind": "library"

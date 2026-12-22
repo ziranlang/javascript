@@ -2,9 +2,7 @@
 
 ## Unreleased
 
-- `Set`'s set operations, `Map.groupBy`, `getOrInsert` and `getOrInsertComputed` are a C module, linked only when used.
-- `Boolean`, `Symbol` and `BigInt` prototype methods are a C module now, linked only into programs that can reach them.
-- Creating and changing dates takes about half the time.
+- Operators on declared numbers and text that may be missing are small functions of their own. Programs don't use them yet.
 - Short decimal texts become numbers many times faster.
 - The operators' rules for objects, strings, BigInts and symbols are a C module. Programs don't use it yet.
 - Supply `Temporal`, with exact totals and the standard function lengths and names.

@@ -48,15 +48,10 @@ static Value rx_apply(Value exec, Value pattern, Value input) {
   return run_builtin(pattern, state, input);
 }
 
-/* The state of PATTERN when nothing can watch its matches one by one. */
-static Value rx_plain(Value pattern) {
-  return own_exec(pattern, rx_exec(pattern));
-}
-
-/* The same where all matches are taken at once: only when the FLAGS that the program
- * sees are those of the pattern. */
-static Value rx_plain_with(Value pattern, Value flags) {
-  Value state = rx_plain(pattern);
+/* The state of PATTERN, whose exec is EXEC, when nothing can watch its matches one by
+ * one: only when the FLAGS that the program sees are those of the pattern. */
+static Value rx_plain_with(Value pattern, Value exec, Value flags) {
+  Value state = own_exec(pattern, exec);
   if (zxv_same(state, zx_undefined())) {
     return state;
   }
@@ -67,9 +62,10 @@ static Value rx_plain_with(Value pattern, Value flags) {
              : zx_undefined();
 }
 
-/* exec is read again for each match: a program may change it in between. */
-static Value rx_run(Value pattern, Value input) {
-  Value exec = rx_exec(pattern), state = own_exec(pattern, exec);
+/* The next match by the EXEC of PATTERN. It is read once for each match: a program may
+ * change it in between, and can see the read. */
+static Value rx_run(Value pattern, Value exec, Value input) {
+  Value state = own_exec(pattern, exec);
   return zxv_same(state, zx_undefined()) ? rx_apply(exec, pattern, input)
                                          : run_builtin(pattern, state, input);
 }
@@ -87,7 +83,7 @@ static Value rx_search(Value pattern, Value input) {
   if (!rx_same_index(previous, zx(0))) {
     rx_put(pattern, "lastIndex", zx(0));
   }
-  Value result = rx_run(pattern, input);
+  Value result = rx_run(pattern, rx_exec(pattern), input);
   if (!rx_same_index(rx_get(pattern, "lastIndex"), previous)) {
     rx_put(pattern, "lastIndex", previous);
   }
@@ -116,10 +112,11 @@ static Value rx_first(Value match) {
 }
 
 /* The match objects that PATTERN's own exec gives. */
-static Value rx_collect(Value pattern, Value input, int global, int unicode) {
+static Value rx_collect(Value pattern, Value exec, Value input, int global,
+                        int unicode) {
   Value matches = zx_array();
   for (;;) {
-    Value result = rx_run(pattern, input);
+    Value result = rx_run(pattern, exec, input);
     if (zxv_same(result, zx_null())) {
       return matches;
     }
@@ -130,18 +127,19 @@ static Value rx_collect(Value pattern, Value input, int global, int unicode) {
     if (!zx_length(rx_first(result))) {
       rx_advance_empty(pattern, input, unicode);
     }
+    exec = rx_exec(pattern);
   }
 }
 
 static Value rx_match(Value pattern, Value input) {
   Value flags = rx_flags(pattern);
   if (!rx_has_flag(flags, 'g')) {
-    return rx_run(pattern, input);
+    return rx_run(pattern, rx_exec(pattern), input);
   }
   rx_put(pattern, "lastIndex", zx(0));
-  Value state = rx_plain_with(pattern, flags), matches;
+  Value exec = rx_exec(pattern), state = rx_plain_with(pattern, exec, flags), matches;
   if (zxv_same(state, zx_undefined())) {
-    matches = rx_collect(pattern, input, 1, rx_unicode(flags));
+    matches = rx_collect(pattern, exec, input, 1, rx_unicode(flags));
     for (int i = 0; i < zx_length(matches); i++) {
       zx_set(matches, i, rx_first(zx_get(matches, i)));
     }
@@ -212,20 +210,21 @@ static Value rx_split(Value pattern, Value input, Value limit) {
   if (!rx_has_flag(flags, 'y')) {
     flags = zxv_concat(flags, zx("y"));
   }
-  Value splitter = rx_copy(pattern, flags), state = rx_plain(splitter);
-  int plain = !zxv_same(state, zx_undefined());
-  if (plain) {
-    /* Trying each position in turn finds what one search finds. */
-    state = rx_state_with(state, shape(state) & MODE_BITS & ~RX_STICKY);
-  }
+  Value splitter = rx_copy(pattern, flags);
   double bound = zxv_same(limit, zx_undefined()) ? 4294967295.0 : split_limit(limit);
   Value result = zx_array();
   if (bound == 0) {
     return result;
   }
+  Value exec = rx_exec(splitter), state = own_exec(splitter, exec);
+  int plain = !zxv_same(state, zx_undefined());
+  if (plain) {
+    /* Trying each position in turn finds what one search finds. */
+    state = rx_state_with(state, shape(state) & MODE_BITS & ~RX_STICKY);
+  }
   double size = zx_length(input), end = 0, at = 0;
   if (!size) {
-    Value found = plain ? find(state, input, 0, 0) : rx_run(splitter, input);
+    Value found = plain ? find(state, input, 0, 0) : rx_run(splitter, exec, input);
     if (zxv_same(found, zx_null())) {
       zxv_append(result, input);
     }
@@ -246,7 +245,9 @@ static Value rx_split(Value pattern, Value input, Value limit) {
       }
     } else {
       rx_put(splitter, "lastIndex", zx(at));
-      match = rx_run(splitter, input);
+      match =
+          rx_run(splitter, zxv_same(exec, zx_null()) ? rx_exec(splitter) : exec, input);
+      exec = zx_null(); /* Read again for the next one. */
       if (zxv_same(match, zx_null())) {
         at = rx_advance(input, at, unicode);
         continue;
@@ -284,13 +285,13 @@ enum { MATCHER, INPUT, EACH, POINTS, ROWS, NEXT_ROW };
 
 /* The next match from the rows, null after the last one, or undefined where the
  * program could see that they were taken at once. */
-static Value rx_next_row(Value state, Value pattern, Value input) {
+static Value rx_next_row(Value state, Value pattern, Value exec, Value input) {
   Value rows = zx_get(state, ROWS), none = zx_undefined();
   if (zxv_same(rows, zx_null())) {
     return none;
   }
   double at = zx_number(zx_get(state, NEXT_ROW));
-  Value own = zx_truth(zx_get(state, EACH)) ? rx_plain(pattern) : none;
+  Value own = zx_truth(zx_get(state, EACH)) ? own_exec(pattern, exec) : none;
   if (zxv_same(own, none) || !(shape(own) & RX_GLOBAL) || !own_groups(own) ||
       shape(own) & RX_INDICES) {
     zx_set(state, ROWS, zx_null());
@@ -332,10 +333,11 @@ static Value rx_next(Value unused, Value args) {
   if (zxv_same(pattern, zx_undefined())) {
     return zx_props("value", zx_undefined(), "done", zx_bool(1));
   }
-  Value input = zx_get(state, INPUT), result = rx_next_row(state, pattern, input);
+  Value input = zx_get(state, INPUT), exec = rx_exec(pattern);
+  Value result = rx_next_row(state, pattern, exec, input);
   int row = !zxv_same(result, zx_undefined());
   if (!row) {
-    result = rx_run(pattern, input);
+    result = rx_run(pattern, exec, input);
   }
   int done = zxv_same(result, zx_null());
   if (done || !zx_truth(zx_get(state, EACH))) {
@@ -490,14 +492,15 @@ static Value rx_replace(Value pattern, Value input, Value replacement) {
   if (global) {
     rx_put(pattern, "lastIndex", zx(0));
   }
-  Value state = rx_plain_with(pattern, flags), output = zx("");
+  Value exec = rx_exec(pattern), output = zx("");
+  Value state = rx_plain_with(pattern, exec, flags);
   int plain = !zxv_same(state, zx_undefined());
   if (plain && !fixed && own_groups(state)) {
     return rx_replace_rows(rx_rows(pattern, state, input, global), input, replacement,
                            callback);
   }
   Value matches = plain ? rx_offsets(pattern, state, input, global)
-                        : rx_collect(pattern, input, global, unicode);
+                        : rx_collect(pattern, exec, input, global, unicode);
   double copied = 0, size = zx_length(input);
   int found = zx_length(matches), step = plain ? rx_step(state) : 1;
   for (int i = 0; i < found; i += step) {

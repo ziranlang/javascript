@@ -6,7 +6,11 @@ Portable ECMAScript Object, Reflect, Proxy and Math behavior for ZX applications
 
 `ziran/javascript/console` supplies `log`, `info`, `debug`, `warn` and `error`.
 The compiler installs the realm’s property descriptor and numeric conversion
-operations with `installConsole`. `getConsole()` returns the shared namespace.
+operations with `installConsole`. Each method has a separate export. The compiler
+passes the requested exports to `installConsoleMember` before use. `getConsole()`
+returns the shared namespace. Passing the namespace as a value or indexing it
+dynamically exposes all five declared methods. A standalone program that only
+logs literal strings to stdout can emit those lines without a formatter.
 `formatConsole(args)` accepts an array and returns the formatted line without
 its newline. For example, `["%s: %O", "answer", { x: [1, "two"] }]` produces
 `answer: { x: [ 1, 'two' ] }`.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Export console methods independently and install each requested method once.
+
 - Add portable console formatting, object inspection and separate standard streams.
 
 - Build Reflect argument lists without converting each index through exact digits.

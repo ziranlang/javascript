@@ -398,6 +398,9 @@ static Value write_line(Value error, Value args) {
 }
 
 static Value getConsole(void) {
+  if (zxv_value_type(console_object) != ZXV_OBJECT) {
+    console_object = zx_object();
+  }
   return console_object;
 }
 
@@ -409,16 +412,28 @@ static void installConsole(Value describe, Value integer, Value floating,
   primitive = primitiveKey;
 }
 
-static void zx_module_init(void) {
-  console_object = zx_object();
-  static const char *const names[] = {"log", "info", "debug", "warn", "error"};
-  for (int i = 0; i < 5; i++) {
-    Value method = zxv_bind(write_line, zx_bool(i >= 3));
-    zxv_define_property(method, zx("name"),
-                        zx_props("value", names[i], "configurable", 1));
-    zxv_define_property(method, zx("length"), zx_props("value", 0, "configurable", 1));
-    zx_set(console_object, names[i], method);
+/* A later module must not undo a replacement or deletion by user code. */
+static Value installed;
+static void installConsoleMember(Value name, Value method) {
+  if (zxv_value_type(installed) != ZXV_OBJECT) {
+    installed = zx_object();
   }
+  if (zx_truth(zx_get(installed, name))) {
+    return;
+  }
+  zx_set(installed, name, 1);
+  zxv_define_property(method, zx("name"), zx_props("value", name, "configurable", 1));
+  zxv_define_property(method, zx("length"), zx_props("value", 0, "configurable", 1));
+  zx_set(getConsole(), name, method);
+}
+
+static void zx_module_init(void) {
+  zxv_export("log", zxv_bind(write_line, zxv_boolean(0)));
+  zxv_export("info", zxv_bind(write_line, zxv_boolean(0)));
+  zxv_export("debug", zxv_bind(write_line, zxv_boolean(0)));
+  zxv_export("warn", zxv_bind(write_line, zxv_boolean(1)));
+  zxv_export("error", zxv_bind(write_line, zxv_boolean(1)));
+  zxv_export("installConsoleMember", zxv_callback(installConsoleMember));
   zxv_export("getConsole", zxv_callback(getConsole));
   zxv_export("installConsole", zxv_callback(installConsole));
   zxv_export("formatConsole", zxv_callback(formatConsole));

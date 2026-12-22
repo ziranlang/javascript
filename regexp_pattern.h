@@ -40,7 +40,7 @@ typedef struct {
 /* What the first pass learns about a quantified group. A loop that holds
  * groups or may match nothing needs a group for its repetition. JavaScript
  * refuses a repetition that matches nothing, except the first of "+". */
-enum { RX_LOOP = 1, RX_LOOP_ONCE = 2 };
+enum { RX_LOOP = 1, RX_LOOP_ONCE = 2, RX_LOOP_PLUS = 4 };
 
 typedef struct {
   const uint16_t *text;
@@ -1375,7 +1375,7 @@ static void rx_named_reference(Rx *rx) {
 
 typedef struct {
   size_t open;     /* The parenthesis of a group, or RX_NO_GROUP. */
-  uint32_t marker; /* The empty group before a "+" loop. */
+  uint32_t marker; /* The first empty group before a "+" loop. */
   int captures, empty, allowed;
 } RxAtom;
 
@@ -1469,7 +1469,14 @@ static void rx_group(Rx *rx, RxAtom *atom) {
     rx_open_group(rx);
     rx->outer = outer;
     atom->marker = (uint32_t)rx->engine;
-    rx_emit(rx, "()(?:");
+    if (rx->repeated[open] & RX_LOOP_PLUS) {
+      /* The comment tells a runner over another matcher what this is. */
+      rx_open_group(rx);
+      rx->outer = outer;
+      rx_emit(rx, "(?:()|()(?#+))(?:");
+    } else {
+      rx_emit(rx, "()(?:");
+    }
   }
   if (assertion) {
     rx->outer = 0;
@@ -1575,7 +1582,9 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
   int group = atom->open != RX_NO_GROUP && atom->allowed == 1;
   int empty = group && atom->empty, again = empty && high > 1;
   if (!rx->pass && group && (atom->captures || (empty && !low) || again)) {
-    rx->repeated[atom->open] = low == 1 && again ? RX_LOOP | RX_LOOP_ONCE : RX_LOOP;
+    int plus = !lazy && high > RX_MAX_REPEAT ? RX_LOOP_PLUS : 0;
+    rx->repeated[atom->open] =
+        low == 1 && again ? RX_LOOP | RX_LOOP_ONCE | plus : RX_LOOP;
   }
   if (low > RX_MAX_REPEAT) {
     if (low <= (1u << 28)) {
@@ -1597,6 +1606,16 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
     /* End such a repetition while the engine can still go back. */
     rx_insert(rx, start, "(?:");
     rx_emit(rx, "(?C1))");
+  } else if (atom->marker && rx->repeated[atom->open] & RX_LOOP_PLUS) {
+    /* The engine leaves a loop after a repetition that matches nothing, where
+     * ECMAScript goes on with one that matches something. So all repetitions
+     * must match something, and only when that fails, one matches nothing. The
+     * group before the loop that was set last tells which of the two it is. */
+    rx_emit(rx, "(?(?=(?C'G");
+    rx_number(rx, atom->marker + 1, 10);
+    rx_unit(rx, ',');
+    rx_number(rx, atom->marker, 10);
+    rx_emit(rx, "'))(?(?=(?C1))(?!))|(?C1)))");
   } else if (atom->marker) {
     /* The empty group after a repetition ends behind the one before the loop
      * exactly when this is not the first. */

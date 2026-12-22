@@ -4,10 +4,7 @@
 #include <zx.h>
 #include "common.h"
 #include "number.h"
-
-/* An open iterator is [iterator, next]. The iterator is undefined once it ended,
- * was closed or threw, so nothing closes it a second time. */
-enum { ITERATOR, NEXT };
+#include "iteration.h"
 
 enum {
   CHUNKS,
@@ -39,16 +36,8 @@ enum { FRESH, WAITING, RUNNING, FINISHED };
 
 static int installed;
 static Value constructor, prototype, helper_prototype, wrapper_prototype;
-static Value helpers, helpers_get, helpers_set, end;
-static Value own_property, iterator_key, tag_key, primitive_key;
-
-static int missing(Value value) {
-  return zxv_same(value, zx_undefined()) || zxv_same(value, zx_null());
-}
-
-static int callable(Value value) {
-  return zxv_value_type(value) == ZXV_FUNCTION;
-}
+static Value helpers, helpers_get, helpers_set;
+static Value own_property, tag_key, primitive_key;
 
 static int symbol(Value value) {
   return zxv_value_type(value) == ZXV_USERDATA &&
@@ -65,13 +54,6 @@ static Value result(Value value, int done) {
 
 /* ---- Iterators of any kind ---- */
 
-static Value direct(Value iterator) {
-  if (!object(iterator)) {
-    type_error("expected an iterator object");
-  }
-  return zx_list(iterator, zx_get(iterator, "next"));
-}
-
 /* Opens VALUE, which may be an iterator already. */
 static Value flattenable(Value value) {
   Value open = zxv_get(value, iterator_key);
@@ -82,47 +64,6 @@ static Value flattenable(Value value) {
     type_error("iterator method is not callable");
   }
   return direct(zxv_call_this(open, value, zx_array()));
-}
-
-static Value iterable(Value value) {
-  Value open = zxv_get(value, iterator_key);
-  if (!callable(open)) {
-    type_error("expected an iterable");
-  }
-  return direct(zxv_call_this(open, value, zx_array()));
-}
-
-/* The next item, or `end`. While script code runs the record counts as ended, so
- * an iterator that throws is not closed. */
-static Value step(Value record, int wanted) {
-  Value iterator = zx_get(record, ITERATOR);
-  if (missing(iterator)) {
-    return end;
-  }
-  zx_set(record, ITERATOR, zx_undefined());
-  Value next = zx_get(record, NEXT);
-  if (!callable(next)) {
-    type_error("iterator method is not callable");
-  }
-  Value item = zxv_call_this(next, iterator, zx_array());
-  if (!object(item)) {
-    type_error("iterator next must return an object");
-  }
-  if (zx_truth(zx_get(item, "done"))) {
-    return end;
-  }
-  Value value = wanted ? zx_get(item, "value") : zx_undefined();
-  zx_set(record, ITERATOR, iterator);
-  return value;
-}
-
-static Value close(Value record, Value unused) {
-  Value iterator = zx_get(record, ITERATOR);
-  if (missing(iterator)) {
-    return zx_undefined();
-  }
-  zx_set(record, ITERATOR, zx_undefined());
-  return close_iterator(iterator, unused);
 }
 
 /* Closes the last record first. The first error is the one that counts. */
@@ -761,8 +702,7 @@ static Value installIterator(Value shared, Value wrap, Value own, Value map,
   helpers = map;
   helpers_get = zx_get(map, "get");
   helpers_set = zx_get(map, "set");
-  end = zx_object();
-  iterator_key = zx_get(symbols, 0);
+  iteration_install(zx_get(symbols, 0));
   tag_key = zx_get(symbols, 1);
   primitive_key = zx_get(symbols, 2);
   constructor = zx_call(wrap, zxv_callback(construct), 3, 0, 0);

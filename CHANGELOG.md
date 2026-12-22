@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Set`'s set operations, `Map.groupBy`, `getOrInsert` and `getOrInsertComputed` are a C module, linked only when used.
 - The operators' rules for objects, strings, BigInts and symbols are a C module. Programs don't use it yet.
 - Supply `Temporal`, with exact totals and the standard function lengths and names.
 - Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.

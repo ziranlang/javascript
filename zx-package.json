@@ -49,6 +49,10 @@
       "source": "iterator.c",
       "kind": "library"
     },
+    "collections": {
+      "source": "collections.c",
+      "kind": "library"
+    },
     "array-async": {
       "source": "array-async.c",
       "kind": "library"

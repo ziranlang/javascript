@@ -104,7 +104,13 @@ reviewed 2026-12-21. Focused Node/native/web differentials live in the SDK at
 that runtime JSON policy or all family gates have been removed.
 
 `ziran/javascript/object` installs `Object.fromEntries`, `Object.hasOwn` and
-`Object.is` once per realm. The frontend supplies the realm constructor,
+`Object.is` once per realm. It also installs the legacy accessor methods
+`__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and `__lookupSetter__`
+on `Object.prototype`. Their receiver boxing, property-key conversion,
+callable validation, descriptor construction and prototype walk run in this
+portable C99 body, including borrowed calls and proxy operations. The frontend
+selects this entry for literal method references and computed property reads;
+the engine no longer supplies these four methods. The frontend supplies the realm constructor,
 original descriptor lookup and well-known symbols. Methods are writable,
 configurable and non-enumerable. `common.h` shares the Math adapter's
 conversion hooks, explicit receiver calls and iterator cleanup. The port

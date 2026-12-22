@@ -4,6 +4,8 @@
 
 static int installed;
 static Value primitive_key;
+static Value object_constructor;
+static Value object_descriptor;
 
 static Value property_key(Value input) {
   Value key = to_primitive(input, primitive_key, 1);
@@ -12,6 +14,45 @@ static Value property_key(Value input) {
     return key;
   }
   return zx_text(key);
+}
+
+static Value accessor_receiver(Value receiver) {
+  if (zxv_same(receiver, zx_null()) || zxv_same(receiver, zx_undefined())) {
+    type_error("accessor method requires an object receiver");
+  }
+  return object(receiver) ? receiver : zxv_call1(object_constructor, receiver);
+}
+
+static Value define_accessor(Value setter, Value args) {
+  Value receiver = accessor_receiver(zx_get(args, 0));
+  Value callback = zx_get(args, 2);
+  if (zxv_value_type(callback) != ZXV_FUNCTION) {
+    type_error("accessor must be callable");
+  }
+  Value key = property_key(zx_get(args, 1));
+  Value descriptor = zx_props("enumerable", 1, "configurable", 1);
+  zxv_set_prototype(descriptor, zx_null());
+  zx_set(descriptor, zx_truth(setter) ? "set" : "get", callback);
+  if (!zx_truth(zxv_define_property(receiver, key, descriptor))) {
+    type_error("cannot define accessor");
+  }
+  return zx_undefined();
+}
+
+static Value lookup_accessor(Value setter, Value args) {
+  Value receiver = accessor_receiver(zx_get(args, 0));
+  Value key = property_key(zx_get(args, 1));
+  while (!zxv_same(receiver, zx_null())) {
+    Value descriptor = zxv_call2(object_descriptor, receiver, key);
+    if (!zxv_same(descriptor, zx_undefined())) {
+      /* This is a fresh descriptor record, not the target's property value.
+       * Missing get/set fields must not read Object.prototype pollution. */
+      zxv_set_prototype(descriptor, zx_null());
+      return zx_get(descriptor, zx_truth(setter) ? "set" : "get");
+    }
+    receiver = zxv_get_prototype(receiver);
+  }
+  return zx_undefined();
 }
 
 static Value has_own(Value descriptor, Value args) {
@@ -98,9 +139,25 @@ static void installObject(Value target, Value descriptor, Value iteratorKey,
     return;
   }
   primitive_key = primitiveKey;
+  object_constructor = target;
+  object_descriptor = descriptor;
   define_method(target, "fromEntries", 1, zxv_bind_method(from_entries, iteratorKey));
   define_method(target, "is", 2, zxv_bind_method(same_value, zx_undefined()));
   define_method(target, "hasOwn", 2, zxv_bind_method(has_own, descriptor));
+  Value prototype = zx_get(target, "prototype");
+  const char *names[] = {"__defineGetter__", "__defineSetter__", "__lookupGetter__",
+                         "__lookupSetter__"};
+  for (int i = 0; i < 4; i++) {
+    Value function;
+    if (i < 2) {
+      function =
+          zxv_bind_receiver(define_accessor, zx_bool(i & 1), zx(names[i]), zx(2));
+    } else {
+      function =
+          zxv_bind_receiver(lookup_accessor, zx_bool(i & 1), zx(names[i]), zx(1));
+    }
+    define_method(prototype, names[i], i < 2 ? 2 : 1, function);
+  }
   installed = 1;
 }
 

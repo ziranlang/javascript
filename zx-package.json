@@ -40,6 +40,18 @@
     "promise": {
       "source": "promise.c",
       "kind": "library"
+    },
+    "array-async": {
+      "source": "array-async.c",
+      "kind": "library"
+    },
+    "disposable": {
+      "source": "disposable.c",
+      "kind": "library"
+    },
+    "async-disposable": {
+      "source": "async-disposable.c",
+      "kind": "library"
     }
   },
   "assets": ["LICENSE", "LICENSE.node"]

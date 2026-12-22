@@ -1,6 +1,6 @@
 # ECMAScript compatibility for ZX
 
-Portable ECMAScript Object, Reflect, Proxy, Promise and Math behavior for ZX applications.
+Portable ECMAScript Object, Reflect, Proxy, Promise, disposal and Math behavior for ZX applications.
 
 ## Console
 
@@ -35,6 +35,16 @@ programs that use promises, calls `installPromise` once and uses `adopt` for
 `await`. `getPromise()` returns the constructor, `create(executor)` makes a promise,
 `resolve(promise, value)` settles one, and `promised(awaitable)` wraps an awaitable
 that the engine settles later, such as an imported module.
+
+`ziran/javascript/array-async` implements `Array.fromAsync` for the programs that
+use it; `getFromAsync()` returns the function.
+
+## Disposable stacks
+
+`ziran/javascript/disposable` and `ziran/javascript/async-disposable` implement
+`DisposableStack` and `AsyncDisposableStack`, which `using` and `await using` fill.
+The compiler links and installs only the one a program needs. `getDisposable()` and
+`getAsyncDisposable()` return the constructors.
 
 ## Date
 

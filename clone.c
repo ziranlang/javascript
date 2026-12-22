@@ -91,7 +91,7 @@ static void refuse_value(Value value) {
 }
 
 static Value new_job(void) {
-  return zx_list(zx_array(), zx_array(), zx_undefined(), zx_array());
+  return zx_list(zx_array(), zx_array(), zx_undefined(), zx_undefined());
 }
 
 static Value recall(Value job, Value value) {
@@ -121,6 +121,14 @@ static void remember(Value job, Value value, Value copy) {
   zxv_call_this(map_set, table, zx_list(value, copy));
 }
 
+/* Numbers, texts and booleans are their own copies. */
+static int plain(Value value) {
+  int type = (int)zxv_value_type(value);
+  return type == ZXV_NUMBER || type == ZXV_STRING || type == ZXV_BOOLEAN;
+}
+
+#define COPY(value, job, depth) (plain(value) ? (value) : copy_value(value, job, depth))
+
 /* CreateDataProperty: a name that Object.prototype also has, such as __proto__,
  * becomes an own property too. */
 static void create(Value copy, Value key, Value value) {
@@ -140,8 +148,10 @@ static void fill_record(Value value, Value copy, Value job, int depth) {
   double count = zx_length(keys);
   for (double i = 0; i < count; i++) {
     Value key = zx_get(keys, i), field = zxv_property_get(value, key, value);
-    if (!zxv_same(field, zx_undefined()) ||
-        object(zxv_call2(descriptor_of, value, key))) {
+    if (plain(field)) {
+      create(copy, key, field);
+    } else if (!zxv_same(field, zx_undefined()) ||
+               object(zxv_call2(descriptor_of, value, key))) {
       create(copy, key, copy_value(field, job, depth));
     }
   }
@@ -169,6 +179,10 @@ static void fill_array(Value value, Value copy, Value job, int depth) {
   double dense = zx_length(keys) > length;
   for (double i = 0; dense && i < length && i < zx_length(value); i++) {
     Value item = zxv_get(value, zx(i));
+    if (plain(item)) {
+      zxv_append(copy, item);
+      continue;
+    }
     if (zxv_same(item, zx_undefined()) &&
         !object(zxv_call2(descriptor_of, value, zx_text(i)))) {
       dense = 0;
@@ -197,10 +211,11 @@ static void fill_table(Value value, Value copy, int map, Value job, int depth) {
                 zx_list(zxv_bind(collect_entry, entries)));
   double count = zx_length(entries);
   for (double i = 0; i < count; i++) {
-    Value entry = zx_get(entries, i), key = copy_value(zx_get(entry, 0), job, depth);
+    Value entry = zx_get(entries, i), key = zx_get(entry, 0);
+    key = COPY(key, job, depth);
     if (map) {
-      zxv_call_this(map_set, copy,
-                    zx_list(key, copy_value(zx_get(entry, 1), job, depth)));
+      Value item = zx_get(entry, 1);
+      zxv_call_this(map_set, copy, zx_list(key, COPY(item, job, depth)));
     } else {
       zxv_call_this(set_add, copy, zx_list(key));
     }
@@ -294,38 +309,37 @@ static int inherits(Value value, Value parent) {
 }
 
 /* Arrays, tables, errors and records hold other values. */
-static int is_table(Value value) {
-  Value name = zxv_userdata_class(value);
-  return zx_equal(name, "Map") ? 1 : zx_equal(name, "Set") ? 2 : 0;
-}
+enum { WHOLE, RECORD, ARRAY, MAP, SET, ERROR };
 
-static void fill(Value value, Value copy, Value job, int depth) {
-  int table = is_table(value);
-  if (table) {
-    fill_table(value, copy, table == 1, job, depth);
-  } else if (zxv_is_array(value)) {
+static void fill(Value value, Value copy, int kind, Value job, int depth) {
+  if (kind == RECORD) {
+    fill_record(value, copy, job, depth);
+  } else if (kind == ARRAY) {
     fill_array(value, copy, job, depth);
-  } else if (zx_truth(zxv_call1(is_error, value))) {
+  } else if (kind == ERROR) {
     fill_error(value, copy, job, depth);
   } else {
-    fill_record(value, copy, job, depth);
+    fill_table(value, copy, kind == MAP, job, depth);
   }
 }
 
-/* The copy of a value that holds no other value, or undefined with *EMPTY set to
- * the new container that `fill` completes. */
-static Value copy_whole(Value value, Value job, Value *empty) {
+/* The copy of a value that holds no other value, or with another *KIND the new
+ * container that `fill` completes. */
+static Value copy_whole(Value value, Value job, int *kind) {
   int type = (int)zxv_value_type(value);
   if (type == ZXV_ARRAY) {
-    *empty = zx_array();
-    return zx_undefined();
+    *kind = ARRAY;
+    return zx_array();
   }
   if (type == ZXV_USERDATA) {
     Value name = zxv_userdata_class(value);
-    int table = is_table(value);
-    if (table) {
-      *empty = table == 1 ? zxv_new_map(zx_undefined()) : zxv_new_set(zx_undefined());
-      return zx_undefined();
+    if (zx_equal(name, "Map")) {
+      *kind = MAP;
+      return zxv_new_map(zx_undefined());
+    }
+    if (zx_equal(name, "Set")) {
+      *kind = SET;
+      return zxv_new_set(zx_undefined());
     }
     if (zx_equal(name, "ArrayBuffer")) {
       return copy_buffer(value);
@@ -358,8 +372,8 @@ static Value copy_whole(Value value, Value job, Value *empty) {
     return copy;
   }
   if (zx_truth(zxv_call1(is_error, value))) {
-    *empty = new_error(value);
-    return zx_undefined();
+    *kind = ERROR;
+    return new_error(value);
   }
   if (zxv_boxed_is(value, BOXED_STRING) || zxv_boxed_is(value, BOXED_NUMBER) ||
       zxv_boxed_is(value, BOXED_BOOLEAN) || zxv_boxed_is(value, BOXED_BIGINT)) {
@@ -377,8 +391,8 @@ static Value copy_whole(Value value, Value job, Value *empty) {
       return copy_host(value);
     }
   }
-  *empty = zx_object();
-  return zx_undefined();
+  *kind = RECORD;
+  return zx_object();
 }
 
 static Value copy_value(Value value, Value job, int depth) {
@@ -392,27 +406,30 @@ static Value copy_value(Value value, Value job, int depth) {
   if (!missing(copy)) {
     return copy;
   }
-  Value empty = zx_undefined();
-  copy = copy_whole(value, job, &empty);
-  if (missing(empty)) {
-    remember(job, value, copy);
-    return copy;
+  int kind = WHOLE;
+  copy = copy_whole(value, job, &kind);
+  remember(job, value, copy);
+  if (kind != WHOLE && depth < NESTED) {
+    fill(value, copy, kind, job, depth + 1);
+  } else if (kind != WHOLE) {
+    Value later = zx_get(job, LATER), entry = zx_list(value, copy, kind);
+    if (missing(later)) {
+      zx_set(job, LATER, zx_list(entry));
+    } else {
+      zxv_append(later, entry);
+    }
   }
-  remember(job, value, empty);
-  if (depth < NESTED) {
-    fill(value, empty, job, depth + 1);
-  } else {
-    zxv_append(zx_get(job, LATER), zx_list(value, empty));
-  }
-  return empty;
+  return copy;
 }
 
 static Value copy_all(Value value) {
-  Value job = new_job(), later = zx_get(job, LATER);
-  Value copy = copy_value(value, job, 0);
-  while (zx_length(later)) {
+  if (plain(value)) {
+    return value;
+  }
+  Value job = new_job(), copy = copy_value(value, job, 0), later = zx_get(job, LATER);
+  while (!missing(later) && zx_length(later)) {
     Value last = zx_get(zxv_splice(later, zx_length(later) - 1, 1, zx_undefined()), 0);
-    fill(zx_get(last, 0), zx_get(last, 1), job, 1);
+    fill(zx_get(last, 0), zx_get(last, 1), (int)zx_number(zx_get(last, 2)), job, 1);
   }
   return copy;
 }
@@ -420,9 +437,6 @@ static Value copy_all(Value value) {
 /* The buffers to move, checked before anything is copied. */
 static Value transfer_list(Value options) {
   Value list = zx_array(), item;
-  if (missing(options)) {
-    return list;
-  }
   if (!object(options)) {
     type_error("The options of structuredClone must be an object");
   }
@@ -458,8 +472,11 @@ static Value structured_clone(Value unused, Value args) {
   if (!zx_length(args)) {
     type_error("structuredClone requires a value");
   }
-  Value moved = transfer_list(zx_get(args, 1));
-  Value copy = copy_all(zx_get(args, 0));
+  Value value = zx_get(args, 0), options = zx_get(args, 1);
+  if (missing(options)) {
+    return copy_all(value);
+  }
+  Value moved = transfer_list(options), copy = copy_all(value);
   /* Everything was copied: only now do the moved buffers lose their bytes. */
   double count = zx_length(moved);
   for (double i = 0; i < count; i++) {

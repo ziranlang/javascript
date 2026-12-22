@@ -36,6 +36,10 @@
     "proxy": {
       "source": "proxy.c",
       "kind": "library"
+    },
+    "promise": {
+      "source": "promise.c",
+      "kind": "library"
     }
   },
   "assets": ["LICENSE", "LICENSE.node"]

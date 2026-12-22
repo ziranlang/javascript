@@ -1,6 +1,6 @@
 # ECMAScript compatibility for ZX
 
-Portable ECMAScript Object, Reflect, Proxy and Math behavior for ZX applications.
+Portable ECMAScript Object, Reflect, Proxy, Promise and Math behavior for ZX applications.
 
 ## Console
 
@@ -24,6 +24,17 @@ uses descriptors to avoid invoking ordinary getters and writes UTF-8 through
 C99 standard streams. `warn` and `error` use stderr. The other three use stdout.
 It targets uncolored output. Node-specific custom inspection hooks, terminal
 styling and V8-only internal slots are outside this entry’s scope.
+
+## Promise
+
+`ziran/javascript/promise` implements `Promise` over the engine's awaitables. An
+awaitable settles once and calls its reactions as jobs; this module adds `then`,
+`catch`, `finally`, thenables, subclasses and `all`, `allSettled`, `any`, `race`,
+`try`, `withResolvers`, `allKeyed` and `allSettledKeyed`. The compiler links it into
+programs that use promises, calls `installPromise` once and uses `adopt` for
+`await`. `getPromise()` returns the constructor, `create(executor)` makes a promise,
+`resolve(promise, value)` settles one, and `promised(awaitable)` wraps an awaitable
+that the engine settles later, such as an imported module.
 
 ## Date
 

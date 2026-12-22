@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Promises are a C module now: `then`, subclasses and the combinators run over neutral awaitables of the engine.
 - `JSON.stringify` raises an error for bytes that are not text instead of writing other characters.
 - Export console methods independently and install each requested method once.
 

@@ -26,7 +26,7 @@ static void js_date_put(JsDateOutput *out, const char *text, size_t count) {
 /* At least WIDTH digits. */
 static void js_date_number(JsDateOutput *out, double value, int width) {
   unsigned rest = (unsigned)value;
-  if (rest < 100 && (width == 2 || rest > 9)) {
+  if (rest < 100 && (width == 2 || (width < 2 && rest > 9))) {
     js_date_write_pair(out->text + out->at, (int)rest);
     out->at += 2;
     return;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Dates write the years -99 to 99 with four digits, as in `-0012`.
 - `Object.prototype`'s methods are a C module, kept only where a program can reach them.
 - Supply `Intl`, `toLocaleString` of numbers, `localeCompare` and `normalize`, with every number and date option.
 - Methods of numbers and strings convert other operands, such as objects or `null`, in C modules, linked only when needed.

@@ -45,8 +45,7 @@ static Value join3(const char *before, Value middle, const char *after) {
 }
 
 static Value string_of(Value value) {
-  return zx_text(object(value) ? to_primitive(value, primitive_key, HINT_STRING)
-                               : value);
+  return to_text(value);
 }
 
 /* Whether TEXT is one of the words in WORDS, which are separated by spaces. */

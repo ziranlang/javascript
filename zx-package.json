@@ -65,6 +65,10 @@
       "source": "number-methods.c",
       "kind": "library"
     },
+    "string-methods": {
+      "source": "string-methods.c",
+      "kind": "library"
+    },
     "primitive": {
       "source": "primitive.c",
       "kind": "library"

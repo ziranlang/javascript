@@ -4,7 +4,7 @@
 
 - `Object.prototype`'s methods are a C module, kept only where a program can reach them.
 - Supply `Intl`, `toLocaleString` of numbers, `localeCompare` and `normalize`, with every number and date option.
-- `toFixed`, `toPrecision`, `toExponential` and `toString` of numbers convert text, `null` and objects in a C module, linked only when needed.
+- Methods of numbers and strings convert other operands, such as objects or `null`, in C modules, linked only when needed.
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Operators on declared numbers and text that may be missing are small functions of their own. Programs don't use them yet.
 - Short decimal texts become numbers many times faster.
@@ -33,11 +33,6 @@
   lookup, invariant checks, revocation, Proxy.revocable and the constructor.
   Share descriptor records, ToPropertyKey, SameValue and argument lists
   between the Reflect and Proxy adapters.
-
-- Prepare portable Date clipping, UTC normalization, counted ISO parsing and
-  ISO output using the existing shared Gregorian and zone cores. Constructor,
-  local providers, Temporal and runtime retirement remain pending.
-  Provide Date.UTC's variadic conversion and metadata adapter for later linking.
 
 - Format JSON numbers and numeric keys in the compatibility module with the
   shared shortest-digit core; string assembly accepts only strings.

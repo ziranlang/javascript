@@ -16,6 +16,15 @@ static void type_error(const char *message) {
   zxv_throw(zxv_type_error(zx(message)));
 }
 
+/* The engine gives a symbol a text, ECMAScript refuses to convert one. */
+static Value to_text(Value value) {
+  if (zxv_value_type(value) == ZXV_USERDATA &&
+      zx_equal(zxv_userdata_class(value), "Symbol")) {
+    type_error("Cannot convert a Symbol value to a string");
+  }
+  return zx_text(value);
+}
+
 static Value invoke(Value method, Value receiver) {
   if (zxv_value_type(method) != ZXV_FUNCTION) {
     type_error("iterator method is not callable");

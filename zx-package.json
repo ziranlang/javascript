@@ -4,9 +4,9 @@
   "license": "BSD-3-Clause",
   "description": "Portable ECMAScript compatibility policy for ZX programs.",
   "dependencies": {
-    "ziran/math": "a4c6efd52d56c8693b8cb1fd01f64be3b5a57840",
-    "ziran/json": "67fa0ad5ba0b4efd4a695d8acb40098f95da125a",
-    "ziran/time": "25138064c404b48a5e07930c5251d602b6197649"
+    "ziran/math": "3e06d3057c67f6824dec03104398c2caa687f490",
+    "ziran/json": "f4d4a04f48f54aae5c0377fcd50c452479e4fd77",
+    "ziran/time": "6fdc8adddef2ca9bd9ff599f86bedf492646b597"
   },
   "entries": {
     "console": {
@@ -67,10 +67,6 @@
     },
     "string-methods": {
       "source": "string-methods.c",
-      "kind": "library"
-    },
-    "array-methods": {
-      "source": "array-methods.c",
       "kind": "library"
     },
     "primitive": {

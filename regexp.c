@@ -81,10 +81,10 @@ static Value copyRegExp(Value value) {
  * for the offsets of all matches. */
 static Value find(Value state, Value input, double start, int form) {
   int mode = shape(state), options = form | (mode & RX_STICKY ? MATCH_AT_START : 0);
-  if (start > zx_length(input)) {
+  if (start && start > zx_length(input)) {
     return zx_null();
   }
-  if ((mode & (RX_UNICODE | RX_SETS)) && start > 0 && start < zx_length(input)) {
+  if (start && (mode & (RX_UNICODE | RX_SETS)) && start < zx_length(input)) {
     /* A match never starts inside a character. */
     unsigned low = (unsigned)zx_char_code(input, start);
     unsigned high = (unsigned)zx_char_code(input, start - 1);
@@ -297,19 +297,31 @@ static Value regexp_exec(Value unused, Value args) {
 
 static Value regexp_test(Value unused, Value args) {
   (void)unused;
-  Value pattern = zx_get(args, 0), input = subject(args);
-  Value state = regexp_state(pattern), exec = rx_exec(pattern), found;
-  if (function(exec) && (!zxv_same(exec, builtin_exec) || zxv_same(state, none()))) {
-    found = rx_call(exec, receiver(args), input);
-  } else if (zxv_same(state, none())) {
-    type_error("RegExp method called on an object without exec");
-  } else if (shape(state) & (RX_GLOBAL | RX_STICKY)) {
-    found = find_next(pattern, state, input, 0);
-  } else {
-    rx_length(rx_get(pattern, "lastIndex"));
-    return find(state, input, 0, MATCH_WHETHER);
+  Value pattern = zx_get(args, 0), input = zx_get(args, 1);
+  Value state = zxv_state_get(pattern, state_key);
+  if (zxv_value_type(input) != ZXV_STRING) {
+    input = to_text(input);
   }
-  return zx_bool(!zxv_same(found, zx_null()));
+  int known = !zxv_same(state, none()), named = !zxv_same(builtin_exec, none());
+  if (!known || named) {
+    Value exec = rx_get(pattern, "exec");
+    if (function(exec) && (!known || !zxv_same(exec, builtin_exec))) {
+      return zx_bool(!zxv_same(rx_call(exec, receiver(args), input), zx_null()));
+    }
+    if (!known) {
+      type_error("RegExp method called on an object without exec");
+    }
+  }
+  int mode = shape(state);
+  if (mode & (RX_GLOBAL | RX_STICKY)) {
+    return zx_bool(!zxv_same(find_next(pattern, state, input, 0), zx_null()));
+  }
+  Value last = rx_get(pattern, "lastIndex");
+  if (!zxv_is_number(last)) {
+    rx_length(last); /* Its conversion can run code of the program. */
+  }
+  return zxv_pattern_match(zx_get(state, PATTERN), input, 0,
+                           MATCH_WHETHER | (mode & LEADING_BIT ? MATCH_FROM_ZERO : 0));
 }
 
 static Value regexp_text(Value unused, Value args) {

@@ -98,10 +98,48 @@ static Value dispose_method(Value unused, Value args) {
   return result;
 }
 
-/* ADOPT is the promise module's rule for what `await` gets. */
+/* An async iterator is disposed by its "return" method, whose result is awaited. */
+
+static Value iterator_closed(Value result, Value unused) {
+  (void)unused;
+  zxv_awaitable_settle(result, zx_undefined(), 0);
+  return zx_undefined();
+}
+
+static Value iterator_failed(Value result, Value error) {
+  zxv_awaitable_settle(result, error, 1);
+  return zx_undefined();
+}
+
+static Value call_return(Value iterator, Value result) {
+  Value method = zx_get(iterator, "return"), later = zx_undefined();
+  if (!missing(method)) {
+    later = zx_call(adopt, zxv_call_this(method, iterator, zx_list(zx_undefined())));
+  }
+  if (zxv_is_array(zxv_promise_info(later))) {
+    zxv_awaitable_react(later, zxv_callback(iterator_closed),
+                        zxv_callback(iterator_failed), result);
+  } else {
+    iterator_closed(result, later);
+  }
+  return zx_undefined();
+}
+
+static Value dispose_iterator(Value unused, Value args) {
+  (void)unused;
+  Value result = zxv_awaitable_new();
+  Value outcome = zx_protect(zxv_callback(call_return), zx_get(args, 0), result);
+  if (!zx_truth(zx_get(outcome, 0))) {
+    iterator_failed(result, zx_get(outcome, 1));
+  }
+  return result;
+}
+
+/* ADOPT is the promise module's rule for what `await` gets, and ITERATOR the
+ * prototype of all async iterators. */
 static Value installAsyncDisposable(Value wrap, Value map, Value reference,
                                     Value suppressed, Value tag, Value dispose,
-                                    Value async_dispose, Value waits) {
+                                    Value async_dispose, Value waits, Value iterator) {
   if (!missing(constructor)) {
     return constructor;
   }
@@ -115,6 +153,10 @@ static Value installAsyncDisposable(Value wrap, Value map, Value reference,
   zxv_define_property(stack_prototype, async_dispose_key,
                       zx_props("value", zx_get(stack_prototype, "disposeAsync"),
                                "writable", 1, "configurable", 1));
+  Value close = zxv_bind_receiver(dispose_iterator, zx_undefined(),
+                                  zx("[Symbol.asyncDispose]"), zx(0));
+  zxv_define_property(iterator, async_dispose_key,
+                      zx_props("value", close, "writable", 1, "configurable", 1));
   return constructor;
 }
 

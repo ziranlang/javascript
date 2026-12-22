@@ -41,6 +41,10 @@
       "source": "promise.c",
       "kind": "library"
     },
+    "iterator": {
+      "source": "iterator.c",
+      "kind": "library"
+    },
     "array-async": {
       "source": "array-async.c",
       "kind": "library"

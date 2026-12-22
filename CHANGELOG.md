@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `structuredClone` is a C module and copies errors, patterns, boxed values, BigInt and array holes too.
 - `RegExp` is a C module over the engine's neutral patterns, linked in parts. Programs use it once the compiler switches over.
 - The `Symbol` function's own properties, the well-known symbols, `for` and `keyFor`, are defined here, kept only where a program can reach them.
 - Dates write the years -99 to 99 with four digits, as in `-0012`.

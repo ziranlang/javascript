@@ -12,6 +12,10 @@ static int object(Value value) {
   return 0;
 }
 
+static int callable(Value value) {
+  return zxv_value_type(value) == ZXV_FUNCTION;
+}
+
 static void type_error(const char *message) {
   zxv_throw(zxv_type_error(zx(message)));
 }

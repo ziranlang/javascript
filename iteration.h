@@ -9,10 +9,6 @@ static int missing(Value value) {
   return zxv_same(value, zx_undefined()) || zxv_same(value, zx_null());
 }
 
-static int callable(Value value) {
-  return zxv_value_type(value) == ZXV_FUNCTION;
-}
-
 static Value direct(Value iterator) {
   if (!object(iterator)) {
     type_error("expected an iterator object");

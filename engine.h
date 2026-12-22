@@ -49,10 +49,6 @@ static void engine_install(Value operations, Value primitiveKey) {
   primitive_key = primitiveKey;
 }
 
-static int callable(Value value) {
-  return zxv_value_type(value) == ZXV_FUNCTION;
-}
-
 static int constructor(Value value) {
   return zx_truth(zxv_call1(engine_is_constructor, value));
 }

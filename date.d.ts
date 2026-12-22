@@ -3,6 +3,8 @@ export declare function installDate(...args: any[]): unknown;
 
 export declare function newDate(...args: any[]): any;
 
+export declare function copyDate(...args: any[]): any;
+
 export declare function getDate(...args: any[]): any;
 
 export declare function formatISODate(...args: any[]): any;

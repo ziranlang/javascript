@@ -64,6 +64,11 @@ static Value literalRegExp(Value state) {
   return regexp_with(state, regexp_prototype);
 }
 
+/* For structuredClone, which starts a copy at index 0. */
+static Value copyRegExp(Value value) {
+  return literalRegExp(regexp_state(value));
+}
+
 /* Matching ----------------------------------------------------------------*/
 
 /* The offsets of the next match, or null. FORM can ask for its texts and start, or
@@ -813,6 +818,7 @@ static void zx_module_init(void) {
   zxv_export("getRegExp", zxv_callback(getRegExp));
   zxv_export("regexpPrototype", zxv_callback(regexpPrototype));
   zxv_export("newRegExp", zxv_callback(newRegExp));
+  zxv_export("copyRegExp", zxv_callback(copyRegExp));
   zxv_export("literalRegExp", zxv_callback(literalRegExp));
   zxv_export("matchOperand", zxv_callback(matchOperand));
   zxv_export("matchAllOperand", zxv_callback(matchAllOperand));

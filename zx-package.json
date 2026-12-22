@@ -25,6 +25,10 @@
       "source": "json.c",
       "kind": "library"
     },
+    "clone": {
+      "source": "clone.c",
+      "kind": "library"
+    },
     "date": {
       "source": "date.c",
       "kind": "library"

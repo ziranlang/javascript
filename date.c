@@ -536,6 +536,12 @@ static void installDate(Value operations, Value exoticNew, Value stateSet,
   installed = 1;
 }
 
+/* A new Date of the same time, for structuredClone. */
+static Value copyDate(Value date) {
+  double time;
+  return date_time(date, &time) ? date_with(time, date_prototype) : zx_undefined();
+}
+
 static void zx_module_init(void) {
   make_instant = zx_undefined();
   zxv_export("connectTemporal", zxv_callback(connectTemporal));
@@ -544,6 +550,7 @@ static void zx_module_init(void) {
   zxv_export("parseISODateUTC", zxv_callback(parseISODateUTC));
   zxv_export("formatISODate", zxv_callback(formatISODate));
   zxv_export("getDate", zxv_callback(getDate));
+  zxv_export("copyDate", zxv_callback(copyDate));
   zxv_export("newDate", zxv_callback(newDate));
   zxv_export("installDate", zxv_callback(installDate));
 }

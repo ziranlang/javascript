@@ -28,10 +28,6 @@ static int awaitable(Value value) {
          zx_equal(zxv_userdata_class(value), "Promise");
 }
 
-static int callable(Value value) {
-  return zxv_value_type(value) == ZXV_FUNCTION;
-}
-
 static int missing(Value value) {
   return zxv_same(value, zx_undefined()) || zxv_same(value, zx_null());
 }

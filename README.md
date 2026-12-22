@@ -117,7 +117,7 @@ its time as hidden object state (`STATE_SET`).
 class and `newDate` constructs from a list of arguments. `clipDateTime`,
 `makeUTCDate` (seven numeric fields), `parseISODateUTC` and `formatISODate` work
 without the class. Locale methods know `en-US`, `en-GB` and `de`, and the time
-zones UTC and local; others raise a RangeError. `structuredClone` refuses a Date.
+zones UTC and local; others raise a RangeError.
 
 Reuse review: Date policy comes from the existing BSD-3-Clause ZX Date adapter;
 shared Gregorian arithmetic and zone inversion already belong to `ziran/time`
@@ -125,6 +125,18 @@ at `7639f7bc`. Counted parsing removes sentinel-dependent reads. No libc date
 parser or host Date implementation is used by this module.
 The behavioral references are the [ECMAScript Date algorithms](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date-objects)
 and [Temporal draft](https://tc39.es/proposal-temporal/), reviewed 2026-12-21.
+
+## structuredClone
+
+`clone.c` copies data like the HTML standard: cycles, shared references, array
+holes, Map, Set, Date, RegExp, errors, boxed values, buffers and their views.
+Functions, symbols, weak tables, promises, proxies and objects with another
+module's hidden state throw a `DataCloneError`. `transfer` empties the listed
+buffers once everything is copied. A module whose objects have a hidden state can
+make them cloneable: `registerState(name, copier)`.
+
+An `arguments` object is copied as a record, and so is a length-tracking view as
+one of a fixed length; browsers refuse the first.
 
 ## Temporal
 

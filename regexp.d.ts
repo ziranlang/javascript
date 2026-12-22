@@ -13,6 +13,8 @@ export declare function matchOperand(...args: any[]): any;
 
 export declare function literalRegExp(...args: any[]): any;
 
+export declare function copyRegExp(...args: any[]): any;
+
 export declare function newRegExp(...args: any[]): any;
 
 export declare function regexpPrototype(...args: any[]): any;

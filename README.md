@@ -48,6 +48,19 @@ keeps no source text. The compiler links it into programs that can reach these
 methods and calls `installFunction` once with `Function.prototype`. A method the
 prototype already has, as in a browser, stays.
 
+## Object.prototype methods
+
+`ziran/javascript/object-prototype` defines `hasOwnProperty`, `isPrototypeOf`,
+`propertyIsEnumerable`, `toLocaleString`, `toString` and `valueOf` of
+`Object.prototype`. `toString` gives the `[object Tag]` form: `Array`,
+`Function`, `Error`, the wrapper kinds, the class name of a hidden state from
+the engine's `STATE_NAME`, or `Object`, and a `Symbol.toStringTag` property
+replaces it. The compiler links it into JavaScript and TypeScript programs that
+name one of these methods, convert a value that may be an object, or reflect on
+prototypes, and calls `installObjectPrototype` once with `Object.prototype`.
+The call stays in the image only where a live function can reach the methods.
+A method the prototype already has, as in a browser, stays.
+
 ## Promise
 
 `ziran/javascript/promise` implements `Promise` over the engine's awaitables. An

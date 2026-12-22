@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Object.prototype`'s methods are a C module, kept only where a program can reach them.
 - Supply `Intl`, `toLocaleString` of numbers, `localeCompare` and `normalize`, with every number and date option.
 - `toFixed`, `toPrecision`, `toExponential` and `toString` of numbers convert text, `null` and objects in a C module, linked only when needed.
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.

@@ -73,6 +73,10 @@
       "source": "function.c",
       "kind": "library"
     },
+    "object-prototype": {
+      "source": "object-prototype.c",
+      "kind": "library"
+    },
     "array-async": {
       "source": "array-async.c",
       "kind": "library"

@@ -67,6 +67,8 @@ typedef struct {
   uint32_t outer, here, splits;
   int depth, pass, behind, named;
   int leading, no_leading, forward;
+  int shy;       /* How many parts so far would rather match nothing. */
+  int uncertain; /* Whether a counted repetition can end earlier than it should. */
 } Rx;
 
 static void rx_fail(Rx *rx, const char *message) {
@@ -1377,6 +1379,7 @@ typedef struct {
   size_t open;     /* The parenthesis of a group, or RX_NO_GROUP. */
   uint32_t marker; /* The first empty group before a "+" loop. */
   int captures, empty, allowed;
+  int shy; /* The number of shy parts before it. */
 } RxAtom;
 
 /* The atom after "(". Its ALLOWED is 0 for an assertion that no quantifier may
@@ -1581,6 +1584,13 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
   /* Repeating a reference that matches nothing changes nothing. */
   int group = atom->open != RX_NO_GROUP && atom->allowed == 1;
   int empty = group && atom->empty, again = empty && high > 1;
+  /* When a mandatory repetition matches nothing, the engine cannot tell it from the
+   * start of the loop. That matters where the body tries nothing first. */
+  if (again && low && rx->shy > atom->shy &&
+      (lazy || low > 1 || high <= RX_MAX_REPEAT)) {
+    rx->uncertain = 1;
+  }
+  rx->shy += lazy && !low;
   if (!rx->pass && group && (atom->captures || (empty && !low) || again)) {
     int plus = !lazy && high > RX_MAX_REPEAT ? RX_LOOP_PLUS : 0;
     rx->repeated[atom->open] =
@@ -1765,7 +1775,7 @@ static int rx_disjunction(Rx *rx) {
     rx->here = rx_new_branch(rx, around, split);
     while (rx_more(rx) && !rx_is(rx, 0, '|') && !rx_is(rx, 0, ')')) {
       size_t start = rx->count;
-      RxAtom atom = {.open = RX_NO_GROUP, .allowed = 1};
+      RxAtom atom = {.open = RX_NO_GROUP, .allowed = 1, .shy = rx->shy};
       unsigned c = rx_peek(rx, 0);
       if (c == '(') {
         rx->at++;
@@ -1818,6 +1828,7 @@ static int rx_disjunction(Rx *rx) {
     }
     empty |= nothing;
     if (rx_is(rx, 0, '|')) {
+      rx->shy += nothing;
       rx_unit(rx, '|');
       if (rx->depth == 1 && rx->leading) {
         /* The other alternatives would have to start later. */

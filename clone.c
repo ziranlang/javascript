@@ -42,7 +42,6 @@ static Value buffer_constructor, buffer_slice, buffer_detached, buffer_transfer,
     buffer_resizable, buffer_limit;
 static Value view_buffer, view_offset, view_length, bytes_set;
 static Value data_constructor, data_buffer, data_offset, data_length;
-static Value pattern_constructor, pattern_source, pattern_flags;
 
 /* A copy in progress: a table and a list that few copies need, then the first source
  * objects, each before its copy. The table holds the copies from FULL on; no program
@@ -354,11 +353,6 @@ static Value copy_whole(Value value, Value job, int *kind) {
     if (data || zx_equal(name, "TypedArray")) {
       return copy_view(value, job, data);
     }
-    /* The engine's own patterns; those of regexp.c have a hidden state. */
-    if (zx_equal(name, "RegExp")) {
-      Value parts = zx_list(read(pattern_source, value), read(pattern_flags, value));
-      return zxv_construct(pattern_constructor, parts, pattern_constructor);
-    }
     return copy_host(value);
   }
   if (type != ZXV_OBJECT) {
@@ -566,11 +560,6 @@ static void installClone(Value descriptorOf, Value primitiveKey, Value iteratorK
   data_buffer = getter(data, "buffer");
   data_offset = getter(data, "byteOffset");
   data_length = getter(data, "byteLength");
-
-  Value pattern = prototype("RegExp");
-  pattern_constructor = zx_get(pattern, "constructor");
-  pattern_source = getter(pattern, "source");
-  pattern_flags = getter(pattern, "flags");
 
   /* DataCloneError is a DOMException, code 25. */
   clone_error_prototype = zx_object();

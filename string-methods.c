@@ -5,10 +5,11 @@
 
 #include "common.h"
 
-static Value match_key;
+static Value match_key, state_name;
 
-static void installText(Value matchKey) {
+static void installText(Value matchKey, Value stateName) {
   match_key = matchKey;
+  state_name = stateName;
 }
 
 /* An omitted position stays omitted. */
@@ -49,7 +50,7 @@ static Value partOperand(Value receiver, Value args, Value method) {
       type == ZXV_ARRAY) {
     Value matcher = zx_get(part, match_key);
     if (zxv_value_type(matcher) == ZXV_UNDEFINED
-            ? zx_equal(zxv_userdata_class(part), "RegExp")
+            ? zx_equal(zxv_call1(state_name, part), "RegExp")
             : zx_truth(matcher)) {
       zxv_throw(zxv_type_error(zx("a regular expression is not a text to search for")));
     }

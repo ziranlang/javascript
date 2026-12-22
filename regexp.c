@@ -1,0 +1,823 @@
+/* The ECMAScript RegExp class over the engine's neutral pattern operations.
+ * Syntax, flags, names, match objects and the String protocols are here.
+ *
+ * A program gets only the parts it can reach. The compiler translates literals
+ * itself, and core/regexp.h of the compiler lists the installers below with
+ * the names that ask for them. A part must therefore not call another one that
+ * is optional: it reads the static variable that part sets. */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zx.h>
+#include "common.h"
+#include "number.h"
+
+#include "engine.h"
+#include "constructor.h"
+#include "regexp_escape.h"
+#include "regexp_shape.h"
+
+/* The bits of PATTERN_MATCH. */
+enum { MATCH_AT_START = 1, MATCH_FROM_ZERO = 2, MATCH_TEXTS = 4, MATCH_ALL = 8 };
+
+/* The hidden state of a RegExp. SHAPE is described in regexp_shape.h. EXTRAS is
+ * undefined or [groups, parents, names, engine groups]: GROUPS maps the program's group
+ * numbers to the engine's, PARENTS gives each its enclosing repetition, and NAMES holds
+ * [name, group] pairs. */
+enum { PATTERN, SHAPE, SOURCE, EXTRAS };
+
+enum { GROUPS, PARENTS, NAMES, ENGINE_GROUPS };
+
+static int installed;
+static Value state_key, class_name, last_index_key, symbol_of;
+static Value regexp_prototype;
+/* Set by the optional parts. */
+static Value builtin_exec, regexp_constructor, species_key, make_state, set_prototype;
+static int reads_flags;
+
+#define none() zx_undefined()
+
+static int nothing(Value value) {
+  return zxv_same(value, zx_undefined()) || zxv_same(value, zx_null());
+}
+
+#define function(value) (zxv_value_type(value) == ZXV_FUNCTION)
+
+static Value regexp_state(Value value) {
+  Value state = zxv_state_get(value, state_key);
+  return zxv_value_type(state) == ZXV_ARRAY ? state : zx_undefined();
+}
+
+#define shape(state) ((int)zx_number(zx_get(state, SHAPE)))
+
+#define rx_get(object, key) zx_get(object, key)
+#define rx_put(object, key, value) zx_set(object, key, value)
+
+static Value regexp_with(Value state, Value prototype) {
+  Value object = zxv_state_new(zx_undefined(), state_key, class_name, state, prototype);
+  zxv_define_property(object, last_index_key, zx_props("value", 0, "writable", 1));
+  return object;
+}
+
+/* The compiler makes the state of a literal; each evaluation is a new object. */
+static Value literalRegExp(Value state) {
+  return regexp_with(state, regexp_prototype);
+}
+
+/* Matching ----------------------------------------------------------------*/
+
+/* The offsets of the next match, or null. FORM can ask for its texts and start, or
+ * for the offsets of all matches. */
+static Value find(Value state, Value input, double start, int form) {
+  int mode = shape(state), options = form | (mode & RX_STICKY ? MATCH_AT_START : 0);
+  if (start > zx_length(input)) {
+    return zx_null();
+  }
+  if ((mode & (RX_UNICODE | RX_SETS)) && start > 0 && start < zx_length(input)) {
+    /* A match never starts inside a character. */
+    unsigned low = (unsigned)zx_char_code(input, start);
+    unsigned high = (unsigned)zx_char_code(input, start - 1);
+    start -= low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
+  }
+  if (mode & LEADING_BIT) {
+    options |= MATCH_FROM_ZERO;
+  }
+  return zxv_pattern_match(zx_get(state, PATTERN), input, start, options);
+}
+
+/* Where the offsets of GROUP are, for the match whose own are at FROM, or -1 when
+ * the match does not have the group. */
+static int group_at(Value state, Value offsets, int from, int group) {
+  Value extras = zx_get(state, EXTRAS), parents = zx_undefined();
+  int engine = group;
+  if (!zxv_same(extras, zx_undefined())) {
+    Value groups = zx_get(extras, GROUPS);
+    parents = zx_get(extras, PARENTS);
+    if (!zxv_same(groups, zx_undefined())) {
+      engine = (int)zx_number(zx_get(groups, group));
+    }
+  }
+  int at = from + 2 * engine;
+  double start = zx_number(zx_get(offsets, at));
+  if (start < 0) {
+    return -1;
+  }
+  if (!zxv_same(parents, zx_undefined())) {
+    double end = zx_number(zx_get(offsets, at + 1));
+    for (int parent = (int)zx_number(zx_get(parents, engine)); parent;
+         parent = (int)zx_number(zx_get(parents, parent))) {
+      double first = zx_number(zx_get(offsets, from + 2 * parent));
+      if (first < 0 || start < first ||
+          end > zx_number(zx_get(offsets, from + 2 * parent + 1))) {
+        return -1;
+      }
+    }
+  }
+  return at;
+}
+
+static Value group_text(Value state, Value offsets, int from, Value input, int group) {
+  int at = group_at(state, offsets, from, group);
+  if (at < 0) {
+    return zx_undefined();
+  }
+  double start = zx_number(zx_get(offsets, at));
+  return zxv_units(input, start, zx_number(zx_get(offsets, at + 1)) - start);
+}
+
+/* The object of named groups for the VALUES of all groups. */
+static Value named_groups(Value state, Value values) {
+  Value extras = zx_get(state, EXTRAS);
+  Value names = zxv_same(extras, zx_undefined()) ? extras : zx_get(extras, NAMES);
+  if (zxv_same(names, zx_undefined())) {
+    return names;
+  }
+  Value groups = zx_object();
+  zxv_call2(set_prototype, groups, zx_null());
+  for (int i = 0; i < zx_length(names); i++) {
+    Value pair = zx_get(names, i), name = zx_get(pair, 0);
+    Value value = zx_get(values, (int)zx_number(zx_get(pair, 1)));
+    /* Of several groups with one name, at most one takes part. */
+    if (!zxv_same(value, zx_undefined()) || !zx_truth(zxv_property_has(groups, name))) {
+      zxv_define_property(
+          groups, name,
+          zx_props("value", value, "writable", 1, "enumerable", 1, "configurable", 1));
+    }
+  }
+  return groups;
+}
+
+/* Adds an own property, also where Array.prototype has a setter of that name. */
+static void attach(Value target, Value key, Value value) {
+  if (zx_truth(zxv_property_has(target, key))) {
+    zxv_define_property(
+        target, key,
+        zx_props("value", value, "writable", 1, "enumerable", 1, "configurable", 1));
+  } else {
+    zxv_set(target, key, value);
+  }
+}
+
+static Value complete(Value result, Value index, Value input, Value groups) {
+  attach(result, zx("index"), index);
+  attach(result, zx("input"), input);
+  attach(result, zx("groups"), groups);
+  return result;
+}
+
+static Value match_result(Value state, Value offsets, Value input) {
+  int given = shape(state), count = given / COUNT_BIT;
+  Value result = zx_array();
+  for (int i = 0; i <= count; i++) {
+    zxv_append(result, group_text(state, offsets, 0, input, i));
+  }
+  complete(result, zx_get(offsets, 0), input, named_groups(state, result));
+  if (given & RX_INDICES) {
+    Value indices = zx_array();
+    for (int i = 0; i <= count; i++) {
+      int at = group_at(state, offsets, 0, i);
+      zxv_append(indices, at < 0
+                              ? zx_undefined()
+                              : zx_list(zx_get(offsets, at), zx_get(offsets, at + 1)));
+    }
+    attach(indices, zx("groups"), named_groups(state, indices));
+    attach(result, zx("indices"), indices);
+  }
+  return result;
+}
+
+static double rx_length(Value value) {
+  double length = zx_number(value);
+  return length > 0 ? fmin(trunc(length), 9007199254740991.0) : 0;
+}
+
+/* RegExpBuiltinExec up to the match, in the FORM that find gives. */
+static Value find_next(Value pattern, Value state, Value input, int form) {
+  int stateful = shape(state) & (RX_GLOBAL | RX_STICKY);
+  double start = rx_length(rx_get(pattern, "lastIndex"));
+  Value found = find(state, input, stateful ? start : 0, form);
+  if (stateful) {
+    double end = 0;
+    if (!zxv_same(found, zx_null())) {
+      end = form ? zx_number(zx_get(found, zx_length(found) - 1)) +
+                       zx_length(zx_get(found, 0))
+                 : zx_number(zx_get(found, 1));
+    }
+    rx_put(pattern, "lastIndex", zx(end));
+  }
+  return found;
+}
+
+static Value run_builtin(Value pattern, Value state, Value input) {
+  /* Texts will do where the program's groups are the engine's. */
+  int texts =
+      zxv_same(zx_get(state, EXTRAS), zx_undefined()) && !(shape(state) & RX_INDICES);
+  Value found = find_next(pattern, state, input, texts ? MATCH_TEXTS : 0);
+  if (zxv_same(found, zx_null())) {
+    return found;
+  }
+  if (!texts) {
+    return match_result(state, found, input);
+  }
+  int last = zx_length(found) - 1;
+  Value index = zx_get(found, last);
+  zx_set(found, "length", last);
+  return complete(found, index, input, zx_undefined());
+}
+
+/* The state of a RegExp whose exec is the class's own. Without that part in the
+ * program, both are undefined. */
+static Value own_exec(Value pattern, Value exec) {
+  return zxv_same(exec, builtin_exec) ? regexp_state(pattern) : zx_undefined();
+}
+
+static Value flags_text(int mode) {
+  Value text = zx("");
+  for (int i = 0; i < 8; i++) {
+    if (mode >> i & 1) {
+      text = zxv_concat(text, zxv_units(zx(RX_LETTERS), i, 1));
+    }
+  }
+  return text;
+}
+
+/* The flags PATTERN shows. A program that names no flag cannot change one, and
+ * then the getters are not there. */
+static Value rx_flags(Value pattern) {
+  Value state = reads_flags ? zx_undefined() : regexp_state(pattern);
+  return zxv_same(state, zx_undefined()) ? to_text(rx_get(pattern, "flags"))
+                                         : flags_text(shape(state));
+}
+
+#include "regexp_protocol.h"
+
+/* The methods -------------------------------------------------------------*/
+
+/* ARGS is [receiver, ...arguments]. */
+static Value receiver(Value args) {
+  Value pattern = zx_get(args, 0);
+  int type = zxv_value_type(pattern);
+  if (type != ZXV_OBJECT && !object(pattern)) {
+    type_error("RegExp method called on a non-object");
+  }
+  return pattern;
+}
+
+static Value subject(Value args) {
+  return to_text(zx_get(args, 1));
+}
+
+static Value regexp_exec(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args), state = regexp_state(pattern);
+  if (zxv_same(state, zx_undefined())) {
+    type_error("RegExp.prototype.exec called on an object that is not a RegExp");
+  }
+  return run_builtin(pattern, state, subject(args));
+}
+
+static Value regexp_test(Value unused, Value args) {
+  (void)unused;
+  Value pattern = zx_get(args, 0), input = subject(args);
+  Value state = regexp_state(pattern), exec = rx_get(pattern, "exec"), found;
+  if (function(exec) && (!zxv_same(exec, builtin_exec) || zxv_same(state, none()))) {
+    found = rx_call(exec, receiver(args), input);
+  } else if (zxv_same(state, none())) {
+    type_error("RegExp method called on an object without exec");
+  } else {
+    found = find_next(pattern, state, input, 0);
+  }
+  return zx_bool(!zxv_same(found, zx_null()));
+}
+
+static Value regexp_text(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args), source = rx_get(pattern, "source");
+  if (zxv_same(source, zx_undefined())) {
+    /* The getter is not in the program, or another object lacks the property. */
+    Value state = regexp_state(pattern);
+    source = zxv_same(state, zx_undefined()) ? source : zx_get(state, SOURCE);
+  }
+  source = to_text(source);
+  return zx_join("/", source, "/", rx_flags(pattern));
+}
+
+static Value regexp_match(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args);
+  return rx_match(pattern, subject(args));
+}
+
+static Value regexp_match_all(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args);
+  return rx_match_all(pattern, subject(args));
+}
+
+static Value regexp_replace(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args);
+  return rx_replace(pattern, subject(args), zx_get(args, 2));
+}
+
+static Value regexp_search(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args);
+  return rx_search(pattern, subject(args));
+}
+
+static Value regexp_split(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args);
+  return rx_split(pattern, subject(args), zx_get(args, 2));
+}
+
+static Value getter_state(Value pattern) {
+  Value state = regexp_state(pattern);
+  if (zxv_same(state, zx_undefined()) && !zxv_same(pattern, regexp_prototype)) {
+    type_error("RegExp.prototype getter called on an object that is not a RegExp");
+  }
+  return state;
+}
+
+static Value regexp_source(Value unused, Value args) {
+  (void)unused;
+  Value state = getter_state(zx_get(args, 0));
+  return zxv_same(state, zx_undefined()) ? zx("(?:)") : zx_get(state, SOURCE);
+}
+
+static Value regexp_flag(Value bit, Value args) {
+  Value state = getter_state(zx_get(args, 0));
+  return zxv_same(state, zx_undefined())
+             ? state
+             : zx_bool((shape(state) & (int)zx_number(bit)) != 0);
+}
+
+/* In the order of their letters. */
+static Value flag_names(void) {
+  return zx_list("hasIndices", "global", "ignoreCase", "multiline", "dotAll", "unicode",
+                 "unicodeSets", "sticky");
+}
+
+static Value regexp_flags(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args), names = flag_names();
+  int mode = 0;
+  for (int i = 0; i < 8; i++) {
+    mode |= zx_truth(zxv_get(pattern, zx_get(names, i))) << i;
+  }
+  return flags_text(mode);
+}
+
+/* Patterns made while the program runs ------------------------------------*/
+
+static Value syntax_error;
+
+static int parse_flags(Value flags) {
+  int mode = 0, length = zx_length(flags);
+  for (int i = 0; i < length && mode >= 0; i++) {
+    int letter = zxv_find(zx(RX_LETTERS), zxv_units(flags, i, 1), 0);
+    mode = letter < 0 || (mode >> letter & 1) ? -1 : mode | 1 << letter;
+  }
+  if (mode < 0 || (mode & (RX_UNICODE | RX_SETS)) == (RX_UNICODE | RX_SETS)) {
+    zxv_throw(zxv_call1(syntax_error,
+                        zxv_concat(zx("Invalid regular expression flags: "), flags)));
+  }
+  return mode;
+}
+
+/* The states of recent patterns, by flags and source: programs often make the
+ * same pattern again. */
+enum { RECENT_LIMIT = 64 };
+
+static Value recent;
+static int recent_count;
+
+static Value new_state(Value source, double mode);
+
+static Value state_for(Value source, int mode) {
+  Value key = zxv_concat(zxv_concat(to_text(zx(mode)), zx("/")), source);
+  if (!recent_count || recent_count == RECENT_LIMIT) {
+    recent = zx_object();
+    zxv_call2(set_prototype, recent, zx_null());
+    recent_count = 0;
+  }
+  Value state = zx_get(recent, key);
+  if (zxv_same(state, zx_undefined())) {
+    state = new_state(source, mode);
+    zx_set(recent, key, state);
+    recent_count++;
+  }
+  return state;
+}
+
+/* The translator is a module of its own, with its tables. */
+static Value new_state(Value source, double mode) {
+  Value state = zx_call(zx_import("./regexp-pattern.c", "makeState"), source, zx(mode));
+  if (zxv_is_string(state)) {
+    zxv_throw(
+        zxv_call1(syntax_error, zxv_concat(zx("Invalid regular expression: "), state)));
+  }
+  return state;
+}
+
+/* The constructor ---------------------------------------------------------*/
+
+/* IsRegExp reads the symbol even on a real RegExp. */
+static int is_regexp(Value value) {
+  if (!object(value)) {
+    return 0;
+  }
+  Value match = zxv_get(value, zxv_call1(symbol_of, zx("match")));
+  return zxv_same(match, zx_undefined())
+             ? !zxv_same(regexp_state(value), zx_undefined())
+             : zx_truth(match);
+}
+
+static Value create(Value input, Value flags, Value target, int called) {
+  int like = is_regexp(input);
+  Value absent = zx_undefined();
+  if (called && like && zxv_same(flags, absent) &&
+      zxv_same(rx_get(input, "constructor"), regexp_constructor)) {
+    return input;
+  }
+  Value original = regexp_state(input), source = input;
+  if (!zxv_same(original, absent)) {
+    source = zx_get(original, SOURCE);
+  } else if (like) {
+    source = rx_get(input, "source");
+    flags = zxv_same(flags, absent) ? rx_get(input, "flags") : flags;
+  }
+  Value prototype = regexp_prototype;
+  if (!zxv_same(target, regexp_constructor)) {
+    prototype = rx_get(target, "prototype");
+    prototype = object(prototype) ? prototype : regexp_prototype;
+  }
+  source = zxv_same(source, absent) ? zx("") : to_text(source);
+  int known = zxv_same(original, absent) ? 0 : shape(original);
+  int mode = zxv_same(flags, absent) ? known & MODE_BITS : parse_flags(to_text(flags));
+  if (!zxv_same(original, absent) && ((known ^ mode) & RX_TEXT_FLAGS) == 0) {
+    return regexp_with(rx_state_with(original, mode), prototype);
+  }
+  return regexp_with(state_for(source, mode), prototype);
+}
+
+/* `new RegExp(...)` where the compiler knows the constructor. */
+static Value newRegExp(Value args) {
+  return create(zx_get(args, 0), zx_get(args, 1), regexp_constructor, 0);
+}
+
+/* [record, receiver, arguments]. */
+static Value regexp_call(Value unused, Value call) {
+  (void)unused;
+  Value args = zx_get(call, 2);
+  return create(zx_get(args, 0), zx_get(args, 1), regexp_constructor, 1);
+}
+
+/* [record, arguments, new target]. */
+static Value regexp_construct(Value unused, Value call) {
+  (void)unused;
+  Value args = zx_get(call, 1);
+  return create(zx_get(args, 0), zx_get(args, 1), zx_get(call, 2), 0);
+}
+
+static Value regexp_escape(Value unused, Value args) {
+  (void)unused;
+  Value input = zx_get(args, 0);
+  if (!zxv_is_string(input)) {
+    type_error("RegExp.escape requires a string");
+  }
+  unsigned length = (unsigned)zx_length(input);
+  uint16_t *units = malloc((7 * (size_t)length + 1) * sizeof *units);
+  if (!units) {
+    zxv_throw(zxv_range_error(zx("text is too large to escape")));
+  }
+  zxv_unit_data(input, units, length);
+  size_t size = js_regexp_escape_units(units, length, units + length, 0);
+  Value result = zxv_units_from(units + length, (unsigned)size);
+  free(units);
+  return result;
+}
+
+static Value return_receiver(Value unused, Value args) {
+  (void)unused;
+  return zx_get(args, 0);
+}
+
+static Value getRegExp(void) {
+  return regexp_constructor;
+}
+
+static Value regexpPrototype(void) {
+  return regexp_prototype;
+}
+
+/* String methods ----------------------------------------------------------*/
+
+/* The method an operand supplies under a well-known symbol, or undefined. */
+static Value operand_method(Value operand, const char *name) {
+  if (!object(operand)) {
+    return zx_undefined();
+  }
+  Value method = zxv_get(operand, zxv_call1(symbol_of, zx(name)));
+  if (nothing(method)) {
+    return zx_undefined();
+  }
+  if (!function(method)) {
+    type_error("a pattern's symbol method is not callable");
+  }
+  return method;
+}
+
+static void check_receiver(Value value) {
+  if (nothing(value)) {
+    type_error("String method called on null or undefined");
+  }
+}
+
+static void check_global(Value operand) {
+  if (is_regexp(operand)) {
+    Value state = reads_flags ? zx_undefined() : regexp_state(operand);
+    Value given = zxv_same(state, zx_undefined()) ? rx_get(operand, "flags")
+                                                  : flags_text(shape(state));
+    if (nothing(given) || !rx_has_flag(to_text(given), 'g')) {
+      type_error("matchAll and replaceAll need a RegExp with the g flag");
+    }
+  }
+}
+
+static Value search_with(Value text, Value operand, const char *name, int mode) {
+  check_receiver(text);
+  if (mode) {
+    check_global(operand);
+  }
+  Value method = operand_method(operand, name);
+  if (!zxv_same(method, zx_undefined())) {
+    return zxv_call_this(method, operand, zx_list(text));
+  }
+  text = to_text(text);
+  Value source = zxv_same(operand, zx_undefined()) ? zx("") : to_text(operand);
+  Value pattern =
+      regexp_with(zxv_call2(make_state, source, zx(mode)), regexp_prototype);
+  method = zxv_get(pattern, zxv_call1(symbol_of, zx(name)));
+  return zxv_call_this(method, pattern, zx_list(text));
+}
+
+static Value matchOperand(Value text, Value args, Value method) {
+  (void)method;
+  return search_with(text, zx_get(args, 0), "match", 0);
+}
+
+static Value matchAllOperand(Value text, Value args, Value method) {
+  (void)method;
+  return search_with(text, zx_get(args, 0), "matchAll", RX_GLOBAL);
+}
+
+static Value searchOperand(Value text, Value args, Value method) {
+  (void)method;
+  return search_with(text, zx_get(args, 0), "search", 0);
+}
+
+/* METHOD is the engine's own operation on plain operands. */
+static Value replace_with(Value text, Value args, Value method, int all) {
+  Value operand = zx_get(args, 0), replacement = zx_get(args, 1);
+  check_receiver(text);
+  if (all) {
+    check_global(operand);
+  }
+  Value own = operand_method(operand, "replace");
+  if (!zxv_same(own, zx_undefined())) {
+    return zxv_call_this(own, operand, zx_list(text, replacement));
+  }
+  text = to_text(text);
+  operand = to_text(operand);
+  if (!function(replacement)) {
+    replacement = to_text(replacement);
+  }
+  return zxv_call_this(method, text, zx_list(operand, replacement));
+}
+
+static Value replaceOperand(Value text, Value args, Value method) {
+  return replace_with(text, args, method, 0);
+}
+
+static Value replaceAllOperand(Value text, Value args, Value method) {
+  return replace_with(text, args, method, 1);
+}
+
+static Value splitOperand(Value text, Value args, Value method) {
+  Value operand = zx_get(args, 0), limit = zx_get(args, 1);
+  check_receiver(text);
+  Value own = operand_method(operand, "split");
+  if (!zxv_same(own, zx_undefined())) {
+    return zxv_call_this(own, operand, zx_list(text, limit));
+  }
+  text = to_text(text);
+  if (!zxv_same(limit, zx_undefined())) {
+    limit = zx(split_limit(limit));
+  }
+  if (!zxv_same(operand, zx_undefined())) {
+    operand = to_text(operand);
+  }
+  return zxv_call_this(method, text, zx_list(operand, limit));
+}
+
+/* Installation ------------------------------------------------------------*/
+
+/* Every module that starts on its own installs the parts it needs, so each part
+ * counts only once. */
+static int defined;
+
+enum {
+  HAS_EXEC = 1,
+  HAS_TEST = 2,
+  HAS_SOURCE = 4,
+  HAS_FLAGS = 8,
+  HAS_MATCH = 16,
+  HAS_MATCH_ALL = 32,
+  HAS_REPLACE = 64,
+  HAS_SEARCH = 128,
+  HAS_SPLIT = 256,
+  HAS_CONSTRUCTOR = 512,
+  HAS_TEXT = 1024
+};
+
+static int first_time(int part) {
+  int before = defined & part;
+  defined |= part;
+  return !before;
+}
+
+static void define_value(Value key, Value value) {
+  zxv_define_property(regexp_prototype, key,
+                      zx_props("value", value, "writable", 1, "configurable", 1));
+}
+
+static void define_getter(Value target, Value key, Value getter) {
+  zxv_define_property(target, key, zx_props("get", getter, "configurable", 1));
+}
+
+static void installRegExp(Value symbolOf) {
+  if (installed) {
+    return;
+  }
+  installed = 1;
+  symbol_of = symbolOf;
+  state_key = zx_object();
+  class_name = zx("RegExp");
+  last_index_key = zx("lastIndex");
+  /* A static value starts as a number. */
+  builtin_exec = regexp_constructor = none();
+  regexp_prototype = zx_object();
+}
+
+static void installText(void) {
+  if (first_time(HAS_TEXT)) {
+    define_value(zx("toString"),
+                 zxv_bind_receiver(regexp_text, none(), zx("toString"), zx(0)));
+  }
+}
+
+static void installExec(void) {
+  if (first_time(HAS_EXEC)) {
+    builtin_exec = zxv_bind_receiver(regexp_exec, none(), zx("exec"), zx(1));
+    define_value(zx("exec"), builtin_exec);
+  }
+}
+
+static void installTest(void) {
+  if (first_time(HAS_TEST)) {
+    define_value(zx("test"), zxv_bind_receiver(regexp_test, none(), zx("test"), zx(1)));
+  }
+}
+
+static void installSource(void) {
+  if (first_time(HAS_SOURCE)) {
+    define_getter(regexp_prototype, zx("source"),
+                  zxv_bind_receiver(regexp_source, none(), zx("get source"), zx(0)));
+  }
+}
+
+static void installFlags(void) {
+  if (first_time(HAS_FLAGS)) {
+    reads_flags = 1;
+    Value names = flag_names();
+    for (int i = 0; i < 8; i++) {
+      Value name = zx_get(names, i);
+      define_getter(
+          regexp_prototype, name,
+          zxv_bind_receiver(regexp_flag, zx(1 << i), zx_join("get ", name), zx(0)));
+    }
+    define_getter(regexp_prototype, zx("flags"),
+                  zxv_bind_receiver(regexp_flags, none(), zx("get flags"), zx(0)));
+  }
+}
+
+static Value symbol_key(const char *name) {
+  return zxv_call1(symbol_of, zx(name));
+}
+
+static void installMatch(void) {
+  if (first_time(HAS_MATCH)) {
+    define_value(symbol_key("match"),
+                 zxv_bind_receiver(regexp_match, none(), zx("[Symbol.match]"), zx(1)));
+  }
+}
+
+static void installMatchAll(Value iterator) {
+  if (first_time(HAS_MATCH_ALL)) {
+    define_value(
+        symbol_key("matchAll"),
+        zxv_bind_receiver(regexp_match_all, none(), zx("[Symbol.matchAll]"), zx(1)));
+    iterator_key = zx_object();
+    iterator_prototype = zx_object();
+    zxv_call2(set_prototype, iterator_prototype, iterator);
+    zxv_define_property(iterator_prototype, zx("next"),
+                        zx_props("value",
+                                 zxv_bind_receiver(rx_next, none(), zx("next"), zx(0)),
+                                 "writable", 1, "configurable", 1));
+    zxv_define_property(iterator_prototype, symbol_key("toStringTag"),
+                        zx_props("value", "RegExp String Iterator", "configurable", 1));
+  }
+}
+
+static void installReplace(void) {
+  if (first_time(HAS_REPLACE)) {
+    define_value(
+        symbol_key("replace"),
+        zxv_bind_receiver(regexp_replace, none(), zx("[Symbol.replace]"), zx(2)));
+  }
+}
+
+static void installSearch(void) {
+  if (first_time(HAS_SEARCH)) {
+    define_value(symbol_key("search"), zxv_bind_receiver(regexp_search, none(),
+                                                         zx("[Symbol.search]"), zx(1)));
+  }
+}
+
+static void installSplit(void) {
+  if (first_time(HAS_SPLIT)) {
+    define_value(symbol_key("split"),
+                 zxv_bind_receiver(regexp_split, none(), zx("[Symbol.split]"), zx(2)));
+  }
+}
+
+/* Objects without a prototype, for named groups. */
+static void installGroups(Value setPrototype) {
+  set_prototype = setPrototype;
+}
+
+static void installTranslator(Value syntaxError) {
+  syntax_error = syntaxError;
+  make_state = zxv_callback(new_state);
+}
+
+/* The engine operations are in the order of engine.h. */
+static void installConstructor(Value operations, Value exoticNew) {
+  if (!first_time(HAS_CONSTRUCTOR)) {
+    return;
+  }
+  engine_install(operations, symbol_key("toPrimitive"));
+  Value record = zx_object(), escape = zxv_bind_method(regexp_escape, none());
+  zxv_call2(engine_set_prototype, record, zxv_call1(engine_prototype, escape));
+  zxv_define_property(record, zx("length"), zx_props("value", 2, "configurable", 1));
+  zxv_define_property(record, zx("name"),
+                      zx_props("value", class_name, "configurable", 1));
+  zxv_define_property(record, zx("prototype"), zx_props("value", regexp_prototype));
+  define_method(record, "escape", 1, escape);
+  species_key = symbol_key("species");
+  define_getter(
+      record, species_key,
+      zxv_bind_receiver(return_receiver, none(), zx("get [Symbol.species]"), zx(0)));
+  regexp_constructor =
+      constructor_new(exoticNew, record, none(), regexp_call, regexp_construct);
+  define_value(zx("constructor"), regexp_constructor);
+}
+
+static void zx_module_init(void) {
+  zxv_export("installRegExp", zxv_callback(installRegExp));
+  zxv_export("installText", zxv_callback(installText));
+  zxv_export("installExec", zxv_callback(installExec));
+  zxv_export("installTest", zxv_callback(installTest));
+  zxv_export("installSource", zxv_callback(installSource));
+  zxv_export("installFlags", zxv_callback(installFlags));
+  zxv_export("installMatch", zxv_callback(installMatch));
+  zxv_export("installMatchAll", zxv_callback(installMatchAll));
+  zxv_export("installReplace", zxv_callback(installReplace));
+  zxv_export("installSearch", zxv_callback(installSearch));
+  zxv_export("installSplit", zxv_callback(installSplit));
+  zxv_export("installGroups", zxv_callback(installGroups));
+  zxv_export("installTranslator", zxv_callback(installTranslator));
+  zxv_export("installConstructor", zxv_callback(installConstructor));
+  zxv_export("getRegExp", zxv_callback(getRegExp));
+  zxv_export("regexpPrototype", zxv_callback(regexpPrototype));
+  zxv_export("newRegExp", zxv_callback(newRegExp));
+  zxv_export("literalRegExp", zxv_callback(literalRegExp));
+  zxv_export("matchOperand", zxv_callback(matchOperand));
+  zxv_export("matchAllOperand", zxv_callback(matchAllOperand));
+  zxv_export("searchOperand", zxv_callback(searchOperand));
+  zxv_export("replaceOperand", zxv_callback(replaceOperand));
+  zxv_export("replaceAllOperand", zxv_callback(replaceAllOperand));
+  zxv_export("splitOperand", zxv_callback(splitOperand));
+}

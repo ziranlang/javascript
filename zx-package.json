@@ -29,6 +29,10 @@
       "source": "date.c",
       "kind": "library"
     },
+    "regexp": {
+      "source": "regexp.c",
+      "kind": "library"
+    },
     "temporal": {
       "source": "temporal.c",
       "kind": "library"

@@ -63,6 +63,11 @@ static Value read(Value getter, Value receiver) {
   return zxv_call_this(getter, receiver, zx_array());
 }
 
+/* Older browsers cannot tell. */
+static int detached(Value buffer) {
+  return !missing(buffer_detached) && zx_truth(read(buffer_detached, buffer));
+}
+
 static void refuse(Value what) {
   Value error = zxv_error(zx_join(what, " could not be cloned."));
   zxv_set_prototype(error, clone_error_prototype);
@@ -231,7 +236,7 @@ static void fill_error(Value value, Value copy, Value job, int depth) {
 }
 
 static Value copy_buffer(Value value) {
-  if (zx_truth(read(buffer_detached, value))) {
+  if (detached(value)) {
     refuse(zx("A detached ArrayBuffer"));
   }
   if (!zx_truth(read(buffer_resizable, value))) {
@@ -441,7 +446,7 @@ static Value transfer_list(Value options) {
     if (zxv_index(list, item, 0) < i) {
       refuse(zx("An ArrayBuffer that is transferred twice"));
     }
-    if (zx_truth(read(buffer_detached, item))) {
+    if (detached(item)) {
       refuse(zx("A detached ArrayBuffer"));
     }
   }
@@ -483,7 +488,8 @@ static Value prototype(const char *name) {
 }
 
 static Value getter(Value holder, const char *name) {
-  return zx_get(zxv_call2(descriptor_of, holder, zx(name)), "get");
+  Value found = zxv_call2(descriptor_of, holder, zx(name));
+  return missing(found) ? found : zx_get(found, "get");
 }
 
 static Value clone_function;
@@ -507,7 +513,10 @@ static void installClone(Value descriptorOf, Value primitiveKey, Value iteratorK
   }
   for (int i = 0; i < VIEWS; i++) {
     view_prototypes[i] = prototype(view_names[i]);
-    view_constructors[i] = zx_get(view_prototypes[i], "constructor");
+    /* Older browsers have no Float16Array. */
+    view_constructors[i] = missing(view_prototypes[i])
+                               ? zx_undefined()
+                               : zx_get(view_prototypes[i], "constructor");
   }
   object_prototype = prototype("Object");
   iterator_prototype = prototype("Iterator");

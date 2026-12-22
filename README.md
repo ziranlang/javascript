@@ -45,6 +45,8 @@ has stays.
 
 `function-prototype`: `functionPrototype` and `generatorPrototype` make the object a function or generator gets as its lazy `prototype` member.
 
+`string-number`: the one reader of numeric text, such as `" 0x1f "` or `"1e3"`. `number.h` reads short plain decimals itself and calls this for every other string.
+
 `object-statics`: `installObjectStatics` gives the `Object` function its static methods, such as
 `Object.keys`, each with its `name` and `length`. The compiler calls them directly
 where it names them, and calls this only in programs that read one as a value or

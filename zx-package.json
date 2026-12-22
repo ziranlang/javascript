@@ -93,6 +93,10 @@
       "source": "function-prototype.c",
       "kind": "library"
     },
+    "string-number": {
+      "source": "string-number.c",
+      "kind": "library"
+    },
     "object-statics": {
       "source": "object-statics.c",
       "kind": "library"

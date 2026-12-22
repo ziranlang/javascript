@@ -105,13 +105,11 @@ static int short_number(Value input, size_t count, double *result) {
   return 1;
 }
 
-/* StringNumericLiteral syntax and Unicode whitespace belong to this adapter. */
-static double string_number(Value input) {
+#ifdef ZX_STRING_NUMBER_MODULE
+/* StringNumericLiteral syntax and Unicode whitespace belong to this adapter.
+ * Only string-number.c compiles this reader; every other module calls it. */
+static double string_number_literal(Value input) {
   size_t start = 0, end = (size_t)zx_length(input);
-  double quick;
-  if (short_number(input, end, &quick)) {
-    return quick;
-  }
   while (start < end && numeric_space((unsigned)zx_char_code(input, start))) {
     start++;
   }
@@ -191,6 +189,21 @@ static double string_number(Value input) {
   double result = valid && at == count ? ziran_decimal(text, digits, exponent) : NAN;
   free(text);
   return negative ? -result : result;
+}
+#endif
+
+/* Short plain decimals are read here; every other string goes to the one
+ * reader in string-number.c. */
+static double string_number(Value input) {
+  double quick;
+  if (short_number(input, (size_t)zx_length(input), &quick)) {
+    return quick;
+  }
+#ifdef ZX_STRING_NUMBER_MODULE
+  return string_number_literal(input);
+#else
+  return zxv_as_number(zx_call(zx_import("./string-number.c", "stringNumber"), input));
+#endif
 }
 
 /* ToPrimitive ordering and primitive conversion are adapter policy. */

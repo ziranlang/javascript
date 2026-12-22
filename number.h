@@ -69,9 +69,49 @@ static int numeric_space(unsigned c) {
          c == 0x205f || c == 0x3000 || c == 0xfeff;
 }
 
+/* Reads plain decimal text of up to 15 digits, such as "12" or "-0.25". The digits
+ * and the power of ten are exact numbers, so one division rounds correctly. */
+static int short_number(Value input, size_t count, double *result) {
+  static const double powers[] = {1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+                                  1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+  int negative = 0, digits = 0, places = -1;
+  double value = 0;
+  if (count == 0 || count > 17) {
+    return 0;
+  }
+  for (size_t i = 0; i < count; i++) {
+    int c = (int)zx_char_code(input, i);
+    if (c >= '0' && c <= '9') {
+      if (++digits > 15) {
+        return 0;
+      }
+      value = value * 10 + (c - '0');
+      places += places >= 0;
+    } else if (c == '.' && places < 0) {
+      places = 0;
+    } else if (c == '-' && i == 0) {
+      negative = 1;
+    } else {
+      return 0;
+    }
+  }
+  if (!digits) {
+    return 0;
+  }
+  if (places > 0) {
+    value /= powers[places];
+  }
+  *result = negative ? -value : value;
+  return 1;
+}
+
 /* StringNumericLiteral syntax and Unicode whitespace belong to this adapter. */
 static double string_number(Value input) {
   size_t start = 0, end = (size_t)zx_length(input);
+  double quick;
+  if (short_number(input, end, &quick)) {
+    return quick;
+  }
   while (start < end && numeric_space((unsigned)zx_char_code(input, start))) {
     start++;
   }

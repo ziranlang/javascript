@@ -60,8 +60,7 @@ static Value text_of(Value value) {
   if (kind == TEXT) {
     return value;
   }
-  return zxv_value_type(value) == ZXV_NUMBER ? number_text(zxv_as_number(value))
-                                             : zxv_to_string(value);
+  return zxv_to_string(value);
 }
 
 static Value add(Value left, Value right) {

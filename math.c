@@ -111,9 +111,10 @@ static int installed;
 static Value math_namespace, primitive_key, original_random;
 
 /* The compiler calls these for Math.name(x) without building an argument list.
- * A program may still replace the method, so each call compares it with the
- * original first. The host functions run the shared scalar core, so results have
- * the same bits as numeric_method; the rest is written out for speed. */
+ * A program may still replace the method, so each call passes the method it read
+ * before its arguments, and that is compared with the original first. The host
+ * functions run the shared scalar core, so results have the same bits as
+ * numeric_method; the rest is written out for speed. */
 static Value replaced(Value method, Value args) {
   if (zxv_value_type(method) != ZXV_FUNCTION) {
     type_error("value is not callable");
@@ -177,8 +178,7 @@ static Value replaced(Value method, Value args) {
 
 #define DIRECT_UNARY(name, result)                                                     \
   static Value original_##name;                                                        \
-  static Value direct_##name(Value input) {                                            \
-    Value method = zx_get(math_namespace, #name);                                      \
+  static Value direct_##name(Value method, Value input) {                              \
     if (!zxv_same(method, original_##name)) {                                          \
       return replaced(method, zx_list(input));                                         \
     }                                                                                  \
@@ -188,8 +188,7 @@ static Value replaced(Value method, Value args) {
 
 #define DIRECT_BINARY(name, result)                                                    \
   static Value original_##name;                                                        \
-  static Value direct_##name(Value first, Value second) {                              \
-    Value method = zx_get(math_namespace, #name);                                      \
+  static Value direct_##name(Value method, Value first, Value second) {                \
     if (!zxv_same(method, original_##name)) {                                          \
       return replaced(method, zx_list(first, second));                                 \
     }                                                                                  \
@@ -201,8 +200,7 @@ static Value replaced(Value method, Value args) {
 UNARY_METHODS(DIRECT_UNARY)
 BINARY_METHODS(DIRECT_BINARY)
 
-static Value direct_random(void) {
-  Value method = zx_get(math_namespace, "random");
+static Value direct_random(Value method) {
   if (!zxv_same(method, original_random)) {
     return replaced(method, zx_array());
   }

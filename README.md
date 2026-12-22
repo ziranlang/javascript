@@ -189,9 +189,8 @@ also passed in private headless Chromium. Broader frontend coverage, app
 execution and timing gates remain open, along with the wider conversion family.
 
 `Math.name(x)` and `Reflect.get`, `has`, `set` and `apply` with their usual
-number of arguments call a `direct_` function. It compares the method with the
-original on each call, so a replaced method counts. The method is looked up after
-the arguments are evaluated.
+number of arguments call a `direct_` function. It takes the method, read before the
+arguments, and compares it with the original, so a replaced method counts.
 
 Reuse review: the existing Ziran BSD-3-Clause runtime adapter supplies the
 behavior being extracted; the existing value-free `ziran/math` accumulator

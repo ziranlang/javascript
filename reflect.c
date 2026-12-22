@@ -159,7 +159,8 @@ static Value reflect_set_prototype(Value unused, Value args) {
 }
 
 /* The compiler calls these for Reflect.name(...) without an argument list. A
- * program may still replace the method, so each call compares it first. */
+ * program may still replace the method, so each call passes the method it read
+ * before its arguments, and that is compared first. */
 static Value original_get, original_has, original_set, original_apply;
 
 static Value replaced(Value method, Value args) {
@@ -169,27 +170,23 @@ static Value replaced(Value method, Value args) {
   return zxv_call_receiver(method, reflect_namespace, args);
 }
 
-static Value direct_get(Value target, Value name) {
-  Value method = zx_get(reflect_namespace, "get");
+static Value direct_get(Value method, Value target, Value name) {
   return zxv_same(method, original_get) ? get(target, name, target)
                                         : replaced(method, zx_list(target, name));
 }
 
-static Value direct_has(Value target, Value name) {
-  Value method = zx_get(reflect_namespace, "has");
+static Value direct_has(Value method, Value target, Value name) {
   return zxv_same(method, original_has) ? has(target, name)
                                         : replaced(method, zx_list(target, name));
 }
 
-static Value direct_set(Value target, Value name, Value value) {
-  Value method = zx_get(reflect_namespace, "set");
+static Value direct_set(Value method, Value target, Value name, Value value) {
   return zxv_same(method, original_set)
              ? set(target, name, value, target)
              : replaced(method, zx_list(target, name, value));
 }
 
-static Value direct_apply(Value target, Value receiver, Value arguments) {
-  Value method = zx_get(reflect_namespace, "apply");
+static Value direct_apply(Value method, Value target, Value receiver, Value arguments) {
   return zxv_same(method, original_apply)
              ? apply(target, receiver, arguments)
              : replaced(method, zx_list(target, receiver, arguments));

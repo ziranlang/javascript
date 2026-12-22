@@ -37,8 +37,9 @@ export declare function installMatchAll(...args: any[]): unknown;
 
 export declare function installMatch(...args: any[]): unknown;
 
-export declare function installFlags(...args: any[]): unknown;
 export declare function installHostFlags(...args: any[]): unknown;
+
+export declare function installFlags(...args: any[]): unknown;
 
 export declare function installSource(...args: any[]): unknown;
 

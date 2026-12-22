@@ -25,6 +25,18 @@ C99 standard streams. `warn` and `error` use stderr. The other three use stdout.
 It targets uncolored output. Node-specific custom inspection hooks, terminal
 styling and V8-only internal slots are outside this entry’s scope.
 
+## Boolean, Symbol and BigInt methods
+
+`ziran/javascript/primitive` defines `toString` and `valueOf` of
+`Boolean.prototype`, `Symbol.prototype` and `BigInt.prototype`, and
+`Symbol.prototype.description`, `[Symbol.toPrimitive]` and the two
+`[Symbol.toStringTag]` values. A method accepts the plain value or an object that
+wraps one of its class, read with the engine's `BOXED_VALUE`. The compiler links it
+into programs that can reach these methods and calls `installPrimitive` once with
+the three prototypes before any other adapter of this package. A prototype that
+already has the method as its own property keeps it, such as a browser's own.
+`BigInt.prototype.toLocaleString` stays with the engine's locale formatting.
+
 ## Promise
 
 `ziran/javascript/promise` implements `Promise` over the engine's awaitables. An

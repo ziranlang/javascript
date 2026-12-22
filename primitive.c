@@ -21,9 +21,9 @@ static int userdata_is(Value value, const char *name) {
 /* thisBooleanValue, thisSymbolValue and thisBigIntValue: the plain value
  * itself, or the one an object of that class wraps. */
 static Value this_value(Value receiver, int kind, const char *message) {
-  if (kind == KIND_BOOLEAN ? zxv_value_type(receiver) == ZXV_BOOLEAN
-                           : userdata_is(receiver, kind == KIND_SYMBOL ? "Symbol"
-                                                                       : "BigInt")) {
+  if (kind == KIND_BOOLEAN
+          ? zxv_value_type(receiver) == ZXV_BOOLEAN
+          : userdata_is(receiver, kind == KIND_SYMBOL ? "Symbol" : "BigInt")) {
     return receiver;
   }
   if (object(receiver) && zxv_boxed_is(receiver, kind)) {
@@ -62,8 +62,8 @@ static Value symbol_value(Value unused, Value args) {
 /* SymbolDescriptiveString. */
 static Value symbol_string(Value unused, Value args) {
   (void)unused;
-  Value description =
-      zxv_key_description(symbol_of(args, "Symbol.prototype.toString requires a symbol"));
+  Value description = zxv_key_description(
+      symbol_of(args, "Symbol.prototype.toString requires a symbol"));
   Value text = zx("Symbol(");
   if (!zxv_same(description, zx_undefined())) {
     text = zxv_concat(text, description);
@@ -136,8 +136,8 @@ static void tag(Value target, Value tag_key, const char *name) {
 /* The frontend supplies the three prototypes, the engine's own-property
  * reader and Number function, and Symbol.toPrimitive and Symbol.toStringTag. */
 static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
-                             Value bigintPrototype, Value ownProperty, Value numberFunction,
-                             Value primitiveKey, Value tagKey) {
+                             Value bigintPrototype, Value ownProperty,
+                             Value numberFunction, Value primitiveKey, Value tagKey) {
   if (installed) {
     return;
   }
@@ -156,8 +156,8 @@ static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
                         zx_props("get", getter, "configurable", 1));
   }
   if (missing(symbolPrototype, primitiveKey)) {
-    Value body = zxv_bind_receiver(symbol_primitive, none, zx("[Symbol.toPrimitive]"),
-                                   zx(1));
+    Value body =
+        zxv_bind_receiver(symbol_primitive, none, zx("[Symbol.toPrimitive]"), zx(1));
     zxv_define_property(symbolPrototype, primitiveKey,
                         zx_props("value", body, "configurable", 1));
   }
@@ -168,6 +168,52 @@ static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
   installed = 1;
 }
 
+/* A well-known symbol as a fixed property of the Symbol function. The
+ * engine needs each key spelled at its binding. */
+#define WELL_KNOWN(name)                                                               \
+  if (zxv_same(zxv_call2(ownProperty, symbolFunction, zx(name)), zx_undefined())) {    \
+    zxv_define_property(symbolFunction, zx(name),                                      \
+                        zx_props("value", zxv_call1(wellKnown, zx(name))));            \
+  }
+
+/* Called once with the Symbol function, the engine's own-property lookup, its
+ * well-known symbols by name, and Symbol.for and Symbol.keyFor. The compiler
+ * reads these directly where it can name them; this defines them for code
+ * that reads the Symbol function as a value. */
+static void installSymbolStatics(Value symbolFunction, Value ownProperty,
+                                 Value wellKnown, Value symbolFor, Value keyFor) {
+  static int done;
+  if (done) {
+    return;
+  }
+  WELL_KNOWN("asyncDispose");
+  WELL_KNOWN("asyncIterator");
+  WELL_KNOWN("dispose");
+  WELL_KNOWN("hasInstance");
+  WELL_KNOWN("isConcatSpreadable");
+  WELL_KNOWN("iterator");
+  WELL_KNOWN("match");
+  WELL_KNOWN("matchAll");
+  WELL_KNOWN("metadata");
+  WELL_KNOWN("replace");
+  WELL_KNOWN("search");
+  WELL_KNOWN("species");
+  WELL_KNOWN("split");
+  WELL_KNOWN("toPrimitive");
+  WELL_KNOWN("toStringTag");
+  WELL_KNOWN("unscopables");
+  if (zxv_same(zxv_call2(ownProperty, symbolFunction, zx("for")), zx_undefined())) {
+    zxv_define_property(symbolFunction, zx("for"),
+                        zx_props("value", symbolFor, "writable", 1, "configurable", 1));
+  }
+  if (zxv_same(zxv_call2(ownProperty, symbolFunction, zx("keyFor")), zx_undefined())) {
+    zxv_define_property(symbolFunction, zx("keyFor"),
+                        zx_props("value", keyFor, "writable", 1, "configurable", 1));
+  }
+  done = 1;
+}
+
 static void zx_module_init(void) {
   zxv_export("installPrimitive", zxv_callback(installPrimitive));
+  zxv_export("installSymbolStatics", zxv_callback(installSymbolStatics));
 }

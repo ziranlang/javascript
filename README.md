@@ -37,6 +37,12 @@ the three prototypes before any other adapter of this package. A prototype that
 already has the method as its own property keeps it, such as a browser's own.
 `BigInt.prototype.toLocaleString` stays with the engine's locale formatting.
 
+`installSymbolStatics` gives the `Symbol` function its own properties: the
+well-known symbols, such as `Symbol.iterator`, as fixed properties, and `for` and
+`keyFor`. The compiler calls it only in programs that read the `Symbol` function
+itself or one of these properties through it; a property the function already
+has stays.
+
 ## Function methods
 
 `ziran/javascript/function` defines `call`, `apply`, `bind` and `toString` of

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The `Symbol` function's own properties, the well-known symbols, `for` and `keyFor`, are defined here, kept only where a program can reach them.
 - Dates write the years -99 to 99 with four digits, as in `-0012`.
 - Operators on declared numbers and text that may be missing are small functions of their own.
 - `Object.prototype`'s methods are a C module, kept only where a program can reach them.

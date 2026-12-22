@@ -193,8 +193,18 @@ static double local_field(double time, int field) {
   return field == MONTH ? value - 1 : value;
 }
 
+/* The instant of a local time. Only near a clock change do the offsets a day
+ * before and after differ, and the general rule decides. */
 static double join(const double fields[7], int utc) {
-  return js_date_make(fields, utc ? NULL : zone_offset, NULL);
+  double time = js_date_join(fields);
+  if (utc || !js_date_near(time)) {
+    return js_date_clip(time);
+  }
+  double seconds = floor(time / 1000), offset = zone_offset(NULL, seconds - 86400);
+  if (offset != zone_offset(NULL, seconds + 86400)) {
+    offset = seconds - ziran_zone_compatible(seconds, zone_offset, NULL);
+  }
+  return js_date_clip(time - offset * 1000);
 }
 
 /* No date text is longer than the buffer. */
@@ -212,7 +222,8 @@ static double parse_text(Value text) {
     }
     bytes[i] = (char)units[i];
   }
-  return js_date_parse(bytes, count, zone_offset, NULL);
+  double fixed = js_date_fixed(bytes, count);
+  return fixed == fixed ? fixed : js_date_parse(bytes, count, zone_offset, NULL);
 }
 
 static double number_at(Value args, int i) {

@@ -13,8 +13,8 @@ static double js_date_clip(double time) {
   return fabs(time) <= 8640000000000000.0 ? trunc(time) + 0.0 : NAN;
 }
 
-static double js_date_make(const double fields[7], ZiranZoneOffset offset,
-                           void *context) {
+/* The milliseconds the fields name, before any time zone and range check. */
+static double js_date_join(const double fields[7]) {
   double year = trunc(fields[0]), months = trunc(fields[1]), day = trunc(fields[2]);
   double clock = trunc(fields[3]) * 3600000 + trunc(fields[4]) * 60000 +
                  trunc(fields[5]) * 1000 + trunc(fields[6]);
@@ -22,14 +22,26 @@ static double js_date_make(const double fields[7], ZiranZoneOffset offset,
   if (sum - sum != 0) {
     return NAN; /* A field is infinite or not a number. */
   }
-  int month = (int)months;
-  if (months < 0 || months >= 12) {
+  int month;
+  if (months >= 0 && months < 12) {
+    month = (int)months;
+  } else {
     year += floor(months / 12);
     month = (int)fmod(months, 12);
     month += month < 0 ? 12 : 0;
   }
-  double time = ziran_days_from_civil(year, month + 1, day) * 86400000 + clock;
-  if (!offset || !(time >= -8640000086400000.0 && time <= 8640000086400000.0)) {
+  return ziran_days_from_civil(year, month + 1, day) * 86400000 + clock;
+}
+
+/* Local times this far out can still name a valid instant. */
+static int js_date_near(double time) {
+  return time >= -8640000086400000.0 && time <= 8640000086400000.0;
+}
+
+static double js_date_make(const double fields[7], ZiranZoneOffset offset,
+                           void *context) {
+  double time = js_date_join(fields);
+  if (!offset || !js_date_near(time)) {
     return js_date_clip(time);
   }
   double seconds = floor(time / 1000);

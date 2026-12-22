@@ -1,66 +1,10 @@
 /* The algorithms of Array.prototype for everything the engine's operations leave
  * out: objects that only look like arrays, results made by a subclass or by
  * Symbol.species, and positions that still have to become numbers. */
-#include <math.h>
-#include <zx.h>
-
-#include "common.h"
-
-#define LAST_INDEX 9007199254740991.0
-
-/* The order in which an importing frontend supplies the operations. */
-enum {
-  HAS,
-  DEFINE,
-  DELETE,
-  CONSTRUCT,
-  IS_CONSTRUCTOR,
-  IS_ARRAY,
-  TO_OBJECT,
-  SPECIES,
-  SPREADABLE
-};
-
-static Value operations;
+#include "array.h"
 
 static void installArray(Value table) {
   operations = table;
-}
-
-static int missing(Value value) {
-  return zxv_value_type(value) == ZXV_UNDEFINED;
-}
-
-static Value to_list(Value receiver) {
-  int type = zxv_value_type(receiver);
-  if (type == ZXV_UNDEFINED || type == ZXV_NULL) {
-    type_error("an array method was called on null or undefined");
-  }
-  return object(receiver) ? receiver
-                          : zxv_call1(zx_get(operations, TO_OBJECT), receiver);
-}
-
-static double integer(Value value) {
-  double number = missing(value) ? 0 : zx_number(value);
-  return number != number ? 0 : trunc(number);
-}
-
-static double length_of(Value list) {
-  double length = integer(zx_get(list, "length"));
-  return length > 0 ? fmin(length, LAST_INDEX) : 0;
-}
-
-/* A position counted from either end and kept inside the list. */
-static double position(Value value, double length, double otherwise) {
-  if (missing(value)) {
-    return otherwise;
-  }
-  double at = integer(value);
-  return at < 0 ? fmax(at + length, 0) : fmin(at, length);
-}
-
-static int has(Value list, double index) {
-  return zx_truth(zxv_call2(zx_get(operations, HAS), list, zx_text(index)));
 }
 
 /* An own element, even where the prototype has a setter for its index. */
@@ -97,31 +41,10 @@ static Value new_list(double length) {
 
 /* The result belongs to the class of the source, or to its species. */
 static Value species(Value list, double length) {
-  Value class = zx_undefined();
-  if (zx_truth(zxv_call1(zx_get(operations, IS_ARRAY), list))) {
-    class = zx_get(list, "constructor");
-    if (object(class)) {
-      class = zxv_get(class, zx_get(operations, SPECIES));
-      if (zxv_value_type(class) == ZXV_NULL) {
-        class = zx_undefined();
-      }
-    }
-  }
-  if (missing(class)) {
-    return new_list(length);
-  }
-  if (!zx_truth(zxv_call1(zx_get(operations, IS_CONSTRUCTOR), class))) {
-    type_error("the species of an array is not a constructor");
-  }
-  return zxv_call3(zx_get(operations, CONSTRUCT), class, zx_list(length), class);
-}
-
-static Value callback(Value args) {
-  Value body = zx_get(args, 0);
-  if (zxv_value_type(body) != ZXV_FUNCTION) {
-    type_error("an array callback must be a function");
-  }
-  return body;
+  Value class = zx_truth(zxv_call1(zx_get(operations, IS_ARRAY), list))
+                    ? species_class(zx_get(list, "constructor"))
+                    : zx_undefined();
+  return missing(class) ? new_list(length) : construct(class, zx_list(length));
 }
 
 enum { EVERY, SOME, EACH, MAP, FILTER, FIND, FIND_LAST, FIND_INDEX, FIND_LAST_INDEX };
@@ -288,44 +211,22 @@ static Value at(Value receiver, Value args, Value method) {
   return index < 0 || index >= length ? zx_undefined() : zx_get(list, index);
 }
 
-enum { INCLUDES, FIRST, LAST };
-
-static Value search(Value receiver, Value args, int kind) {
-  Value list = to_list(receiver), wanted = zx_get(args, 0);
-  double length = length_of(list), step = kind == LAST ? -1 : 1;
-  double at = kind == LAST ? length - 1 : 0;
-  if (length && zx_length(args) > 1) {
-    at = integer(zx_get(args, 1));
-    at += at < 0 ? length : 0;
-    at = kind == LAST ? fmin(at, length - 1) : fmax(at, 0);
-  }
-  for (; at >= 0 && at < length; at += step) {
-    if (kind == INCLUDES || has(list, at)) {
-      Value item = zx_get(list, at);
-      if (zx_equal(item, wanted) ||
-          (kind == INCLUDES && zxv_is_number(item) && zxv_is_number(wanted) &&
-           zx_number(item) != zx_number(item) &&
-           zx_number(wanted) != zx_number(wanted))) {
-        return kind == INCLUDES ? zx_bool(1) : zx(at + 0.0);
-      }
-    }
-  }
-  return kind == INCLUDES ? zx_bool(0) : zx(-1);
-}
-
 static Value includes(Value receiver, Value args, Value method) {
   (void)method;
-  return search(receiver, args, INCLUDES);
+  Value list = to_list(receiver);
+  return search(list, args, length_of(list), INCLUDES);
 }
 
 static Value indexOf(Value receiver, Value args, Value method) {
   (void)method;
-  return search(receiver, args, FIRST);
+  Value list = to_list(receiver);
+  return search(list, args, length_of(list), FIRST);
 }
 
 static Value lastIndexOf(Value receiver, Value args, Value method) {
   (void)method;
-  return search(receiver, args, LAST);
+  Value list = to_list(receiver);
+  return search(list, args, length_of(list), LAST);
 }
 
 /* Moves COUNT elements, holes included, from one position to another. */
@@ -553,18 +454,8 @@ static Value with(Value receiver, Value args, Value method) {
 
 static Value join(Value receiver, Value args, Value method) {
   (void)method;
-  Value list = to_list(receiver), separator = zx_get(args, 0), out = zx("");
-  double length = length_of(list);
-  separator = missing(separator) ? zx(",") : to_text(separator);
-  for (double at = 0; at < length; at++) {
-    Value item = zx_get(list, at);
-    int type = zxv_value_type(item);
-    out = at ? zxv_concat(out, separator) : out;
-    if (type != ZXV_UNDEFINED && type != ZXV_NULL) {
-      out = zxv_concat(out, to_text(item));
-    }
-  }
-  return out;
+  Value list = to_list(receiver);
+  return joined(list, args, length_of(list));
 }
 
 static Value toString(Value receiver, Value args, Value method) {
@@ -580,22 +471,8 @@ static Value toString(Value receiver, Value args, Value method) {
 /* The lists whose text is being made: one inside itself adds nothing. */
 static Value open;
 
-static Value locale_text(Value list, Value args) {
-  double length = length_of(list);
-  Value out = zx(""), operands = zx_list(zx_get(args, 0), zx_get(args, 1));
-  for (double at = 0; at < length; at++) {
-    Value item = zx_get(list, at);
-    int type = zxv_value_type(item);
-    out = at ? zx_join(out, ",") : out;
-    if (type != ZXV_UNDEFINED && type != ZXV_NULL) {
-      Value own = zx_get(item, "toLocaleString");
-      if (zxv_value_type(own) != ZXV_FUNCTION) {
-        type_error("toLocaleString is not a function");
-      }
-      out = zxv_concat(out, to_text(zxv_call_receiver(own, item, operands)));
-    }
-  }
-  return out;
+static Value list_text(Value list, Value args) {
+  return locale_text(list, args, length_of(list));
 }
 
 static Value toLocaleString(Value receiver, Value args, Value method) {
@@ -607,7 +484,7 @@ static Value toLocaleString(Value receiver, Value args, Value method) {
     }
   }
   open = zx_list(list, outer);
-  Value done = zx_protect(zxv_callback(locale_text), list, args);
+  Value done = zx_protect(zxv_callback(list_text), list, args);
   open = outer;
   if (!zx_truth(zx_get(done, 0))) {
     zxv_throw(zx_get(done, 1));

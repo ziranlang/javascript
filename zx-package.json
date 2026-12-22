@@ -89,6 +89,10 @@
       "source": "typed-array-methods.c",
       "kind": "library"
     },
+    "object-statics": {
+      "source": "object-statics.c",
+      "kind": "library"
+    },
     "primitive": {
       "source": "primitive.c",
       "kind": "library"

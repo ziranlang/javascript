@@ -43,6 +43,11 @@ well-known symbols, such as `Symbol.iterator`, as fixed properties, and `for` an
 itself or one of these properties through it; a property the function already
 has stays.
 
+`object-statics`: `installObjectStatics` gives the `Object` function its static methods, such as
+`Object.keys`, each with its `name` and `length`. The compiler calls them directly
+where it names them, and calls this only in programs that read one as a value or
+read the `Object` function itself.
+
 ## Function methods
 
 `ziran/javascript/function` defines `call`, `apply`, `bind` and `toString` of

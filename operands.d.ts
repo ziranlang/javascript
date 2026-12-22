@@ -9,14 +9,32 @@ export declare function lessEqual(...args: any[]): any;
 
 export declare function less(...args: any[]): any;
 
-export declare function power(...args: any[]): any;
+export declare function invert(...args: any[]): number;
 
-export declare function remainder(...args: any[]): any;
+export declare function numeric(...args: any[]): number;
 
-export declare function divide(...args: any[]): any;
+export declare function negate(...args: any[]): number;
 
-export declare function multiply(...args: any[]): any;
+export declare function unsignedRight(...args: any[]): number;
 
-export declare function subtract(...args: any[]): any;
+export declare function shiftRight(...args: any[]): number;
 
-export declare function add(...args: any[]): any;
+export declare function shiftLeft(...args: any[]): number;
+
+export declare function bitXor(...args: any[]): number;
+
+export declare function bitOr(...args: any[]): number;
+
+export declare function bitAnd(...args: any[]): number;
+
+export declare function power(...args: any[]): number;
+
+export declare function remainder(...args: any[]): number;
+
+export declare function divide(...args: any[]): number;
+
+export declare function multiply(...args: any[]): number;
+
+export declare function subtract(...args: any[]): number;
+
+export declare function add(...args: any[]): number;

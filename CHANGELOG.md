@@ -3,13 +3,13 @@
 ## Unreleased
 
 - Dates write the years -99 to 99 with four digits, as in `-0012`.
+- Operators on declared numbers and text that may be missing are small functions of their own.
 - `Object.prototype`'s methods are a C module, kept only where a program can reach them.
 - Supply `Intl`, `toLocaleString` of numbers, `localeCompare` and `normalize`, with every number and date option.
 - Methods of numbers and strings convert other operands, such as objects or `null`, in C modules, linked only when needed.
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
-- Operators on declared numbers and text that may be missing are small functions of their own. Programs don't use them yet.
 - Short decimal texts become numbers many times faster.
-- The operators' rules for objects, strings, BigInts and symbols are a C module. Programs don't use it yet.
+- The operators' rules for objects, strings, BigInts and symbols are a C module, linked only when a program can need it.
 - Supply `Temporal`, with exact totals and the standard function lengths and names.
 - Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.
 - `Iterator` with its helpers, `concat`, `zip` and `zipKeyed` is a C module, linked only when used. Async iterators get `Symbol.asyncDispose` with the async stack.

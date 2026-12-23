@@ -79,6 +79,11 @@ static void add_methods(Value target, Value kind) {
   }
 }
 
+static void named(Value function, Value name, int length) {
+  fixed(function, zx("name"), name);
+  fixed(function, zx("length"), zx(length));
+}
+
 /* The engine needs the C function's own name at each binding. */
 #define METHOD(target, name, length, function)                                         \
   hidden((target), zx(name),                                                           \
@@ -185,7 +190,7 @@ static Value numberParent(Value kind) {
 static Value bigParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
-  hidden(it, zx("constructor"), zxv_builtin(114));
+  add_big_statics(plain_constructor(it, zxv_callback(make_integer), "BigInt", 1));
   add_big_methods(it);
   return it;
 }
@@ -193,9 +198,8 @@ static Value bigParent(Value kind) {
 static Value symbolParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
-  hidden(it, zx("constructor"), zxv_builtin(128));
+  add_symbol_statics(plain_constructor(it, zxv_callback(make_symbol), "Symbol", 0));
   add_symbol_methods(it);
-  add_symbol_statics(ENGINE_SYMBOL);
   return it;
 }
 
@@ -290,11 +294,6 @@ static Value nothing_later(Value unused, Value args) {
   Value result = zxv_awaitable_new();
   zxv_awaitable_settle(result, zx_undefined(), 0);
   return result;
-}
-
-static void named(Value function, Value name, int length) {
-  fixed(function, zx("name"), name);
-  fixed(function, zx("length"), zx(length));
 }
 
 /* An empty body is the only one that needs no compiler. */

@@ -5,6 +5,12 @@
 #include <string.h>
 #include "../math/decimal.h"
 
+/* The module that reads any other number text, as the file that includes this
+   header names it; a file outside this folder gives its own path. */
+#ifndef JS_STRING_NUMBER_IMPORT
+#define JS_STRING_NUMBER_IMPORT "./string-number.c"
+#endif
+
 /* ECMAScript owns the decimal point, exponent thresholds and special values.
  * The shared numeric core supplies only the shortest round-trip digits. */
 static Value number_text(double value) {
@@ -202,7 +208,7 @@ static double string_number(Value input) {
 #ifdef ZX_STRING_NUMBER_MODULE
   return string_number_literal(input);
 #else
-  return zxv_as_number(zx_call(zx_import("./string-number.c", "stringNumber"), input));
+  return zxv_as_number(zx_call(zx_import(JS_STRING_NUMBER_IMPORT, "stringNumber"), input));
 #endif
 }
 

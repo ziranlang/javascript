@@ -6,7 +6,8 @@
   "dependencies": {
     "ziran/math": "d0e483cdb6ffb6358e36255282917dcc6c8f16fb",
     "ziran/json": "677d0f77458faa6d0ba06f2d5987693d22ed2285",
-    "ziran/time": "7da1cf90cdf4523f67a73b18f7b953ba50d33c86"
+    "ziran/time": "7da1cf90cdf4523f67a73b18f7b953ba50d33c86",
+    "ziran/bytes": "4ef57b299299a20fb4e144231c8fa16a2a9242af"
   },
   "entries": {
     "console": {
@@ -127,6 +128,14 @@
     },
     "async-disposable": {
       "source": "async-disposable.c",
+      "kind": "library"
+    },
+    "escape": {
+      "source": "escape.c",
+      "kind": "library"
+    },
+    "encoding": {
+      "source": "encoding.c",
       "kind": "library"
     }
   },

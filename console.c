@@ -134,10 +134,428 @@ static Value group(Value items, int indent, int numeric_only, int count) {
   return rows;
 }
 
-/* Each active frame holds a value and its optional circular reference number.
- * Completed siblings leave the path, so shared children print normally. */
-static Value inspect(Value value, Value path, Value refs, int depth, int limit,
-                     int hidden) {
+/* How the parts of an object come together: BASE stands before the braces, or alone
+ * when there is nothing to list. */
+typedef struct {
+  Value constructor, tag, base, open, close, items;
+  int listed, numbers;
+} Shape;
+
+typedef struct {
+  Value path, refs;
+  int limit, hidden;
+} Inspection;
+
+static Value inspect(const Inspection *how, Value value, int depth);
+
+static int missing(Value value) {
+  return zxv_same(value, zx_undefined()) || zxv_same(value, zx_null());
+}
+
+static Value own_property(Value value, Value key) {
+  return zxv_call2(descriptor, value, key);
+}
+
+static Value parent_of(Value value) {
+  return zxv_call1(ENGINE_PROTOTYPE, value);
+}
+
+static int inherits(Value value, Value parent) {
+  for (value = parent_of(value); object(value); value = parent_of(value)) {
+    if (zxv_same(value, parent)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* The name of the class that made VALUE, or null for an object without parents. */
+static Value constructor_name(Value value) {
+  for (Value at = value; object(at); at = parent_of(at)) {
+    Value property = own_property(at, zx("constructor"));
+    if (!zx_truth(property)) {
+      continue;
+    }
+    Value made = zx_get(property, "value");
+    if (callable(made) && zxv_is_string(zx_get(made, "name")) &&
+        zx_length(zx_get(made, "name")) && inherits(value, zx_get(made, "prototype"))) {
+      return zx_get(made, "name");
+    }
+  }
+  return object(parent_of(value)) ? zx("Object <[Object: null prototype] {}>")
+                                  : zx_null();
+}
+
+static Value shape_prefix(const Shape *shape, const char *fallback, Value size) {
+  int tagged = zx_length(shape->tag) > 0;
+  if (zxv_same(shape->constructor, zx_null())) {
+    Value text = zx_join("[", fallback, size, ": null prototype] ");
+    return tagged && !zx_equal(shape->tag, fallback)
+               ? zx_join(text, "[", shape->tag, "] ")
+               : text;
+  }
+  return tagged && !zxv_equal(shape->tag, shape->constructor)
+             ? zx_join(shape->constructor, size, " [", shape->tag, "] ")
+             : zx_join(shape->constructor, size, " ");
+}
+
+static Value sized_prefix(const Shape *shape, const char *fallback, int size) {
+  return shape_prefix(shape, fallback, zx_join("(", number_text(size), ")"));
+}
+
+/* Whether a function that can only construct is one of the language itself, which Node
+ * shows as a function and not as a class. */
+static int language_name(Value name) {
+  static const char *const names[] = {
+      "Object",
+      "Function",
+      "Array",
+      "Map",
+      "Set",
+      "WeakMap",
+      "WeakSet",
+      "WeakRef",
+      "Promise",
+      "Date",
+      "RegExp",
+      "String",
+      "Number",
+      "Boolean",
+      "Symbol",
+      "BigInt",
+      "Proxy",
+      "Iterator",
+      "Error",
+      "EvalError",
+      "RangeError",
+      "ReferenceError",
+      "SyntaxError",
+      "TypeError",
+      "URIError",
+      "AggregateError",
+      "SuppressedError",
+      "ArrayBuffer",
+      "SharedArrayBuffer",
+      "DataView",
+      "Int8Array",
+      "Uint8Array",
+      "Uint8ClampedArray",
+      "Int16Array",
+      "Uint16Array",
+      "Int32Array",
+      "Uint32Array",
+      "Float16Array",
+      "Float32Array",
+      "Float64Array",
+      "BigInt64Array",
+      "BigUint64Array",
+      "FinalizationRegistry",
+      "DisposableStack",
+      "AsyncDisposableStack",
+  };
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    if (zx_equal(name, names[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static Value function_text(Value value, const Shape *shape) {
+  Value name = zx_get(value, "name"), maker = shape->constructor;
+  int nobody = zxv_same(maker, zx_null());
+  if (!zxv_is_string(name)) {
+    name = zx("");
+  }
+  Value prototype = own_property(value, zx("prototype"));
+  Value text;
+  if (zx_truth(prototype) && !zx_truth(zx_get(prototype, "writable")) &&
+      !language_name(name)) {
+    text = zx_join("[class ", zx_length(name) ? name : zx("(anonymous)"));
+    if (!nobody && !zx_equal(maker, "Function")) {
+      text = zx_join(text, " [", maker, "]");
+    }
+    if (nobody) {
+      return zx_join(text, " extends [null prototype]]");
+    }
+    Value parent = zx_get(parent_of(value), "name");
+    return zx_truth(parent) ? zx_join(text, " extends ", parent, "]")
+                            : zx_join(text, "]");
+  }
+  int special = !nobody && zxv_index(zx_list("GeneratorFunction", "AsyncFunction",
+                                             "AsyncGeneratorFunction"),
+                                     maker, 0) >= 0;
+  Value type = special ? maker : zx("Function");
+  text = zx_join("[", type, nobody ? " (null prototype)" : "");
+  text =
+      zx_length(name) ? zx_join(text, ": ", name, "]") : zx_join(text, " (anonymous)]");
+  if (!nobody && !zxv_equal(maker, type)) {
+    text = zx_join(text, " ", maker);
+  }
+  return zx_length(shape->tag) && !zxv_equal(shape->tag, maker)
+             ? zx_join(text, " [", shape->tag, "]")
+             : text;
+}
+
+/* The stack begins with the name of the error, which a class of its own seldom sets. */
+static Value error_text(Value value, const Shape *shape, int depth) {
+  Value stack = zx_get(value, "stack"), name = zx_get(value, "name");
+  Value message = zx_get(value, "message");
+  name = missing(name) ? zx("Error") : zx_text(name);
+  if (!zx_truth(stack)) {
+    stack = zx_truth(message) ? zx_join(name, ": ", zx_text(message)) : name;
+  }
+  stack = zx_text(stack);
+  int length = zx_length(name);
+  int next = zx_length(stack) > length ? zx_char_code(stack, length) : ':';
+  if (zxv_ends_with(name, zx("Error")) && zxv_starts_with(stack, name) &&
+      (next == ':' || next == '\n')) {
+    Value prefix = shape_prefix(shape, "Error", zx(""));
+    prefix = zxv_units(prefix, 0, zx_length(prefix) - 1);
+    if (!zxv_equal(name, prefix)) {
+      Value rest = zxv_units_after(stack, length);
+      stack = zxv_find(prefix, name, 0) >= 0 ? zx_join(prefix, rest)
+                                             : zx_join(prefix, " [", name, "]", rest);
+    }
+  }
+  int after = zx_truth(message) ? (int)zxv_find(stack, zx_text(message), 0) : -1;
+  if (after >= 0) {
+    after += zx_length(zx_text(message));
+  }
+  if (zxv_find(stack, zx("\n    at"), after < 0 ? 0 : after) < 0) {
+    stack = zx_join("[", stack, "]");
+  }
+  return depth ? zxv_replace_all(stack, zx("\n"), zx_join("\n", spaces(depth * 2)))
+               : stack;
+}
+
+/* The primitive in a wrapper such as Object(1), or undefined for any other object. */
+static Value boxed_text(Value value, const Shape *shape) {
+  static const char *const names[] = {"String", "Number", "Boolean", "BigInt",
+                                      "Symbol"};
+  static const int kinds[] = {2, 32, 177, 114, 128};
+  for (int i = 0; i < 5; i++) {
+    if (!zxv_boxed_is(value, kinds[i])) {
+      continue;
+    }
+    Value inner = zxv_boxed_value(value), text = zx_join("[", names[i]);
+    if (!zx_equal(shape->constructor, names[i])) {
+      text = zxv_same(shape->constructor, zx_null())
+                 ? zx_join(text, " (null prototype)")
+                 : zx_join(text, " (", shape->constructor, ")");
+    }
+    Inspection plain = {zx_array(), zx_array(), 0, 0};
+    text = zx_join(text, ": ", inspect(&plain, inner, 0), "]");
+    return zx_length(shape->tag) && !zxv_equal(shape->tag, shape->constructor)
+               ? zx_join(text, " [", shape->tag, "]")
+               : text;
+  }
+  return zx_undefined();
+}
+
+static Value buffer_contents(Value buffer) {
+  Value bytes = zxv_new_bytes(buffer), parts = zx_array();
+  int length = zx_length(bytes);
+  for (int i = 0; i < length && i < 50; i++) {
+    static const char digits[] = "0123456789abcdef";
+    int byte = (int)zx_number(zx_get(bytes, i));
+    zxv_append(parts,
+               zxv_concat(zxv_char(digits[byte >> 4]), zxv_char(digits[byte & 15])));
+  }
+  Value text = zxv_join_items(parts, zx(" "));
+  if (length > 50) {
+    text = zx_join(text, " ... ", number_text(length - 50),
+                   length == 51 ? " more byte" : " more bytes");
+  }
+  return zx_join("[Uint8Contents]: <", text, ">");
+}
+
+static void add_named(const Inspection *how, Shape *shape, Value value,
+                      const char *name, int depth) {
+  zxv_append(shape->items,
+             zx_join("[", name, "]: ", inspect(how, zx_get(value, name), depth + 1)));
+}
+
+/* A run of missing elements counts as one item. */
+static void add_elements(const Inspection *how, Shape *shape, Value value, int length,
+                         int depth) {
+  int shown = 0, i = 0;
+  for (; i < length && shown < 100; shown++) {
+    Value property = own_property(value, number_text(i));
+    if (!zx_truth(property)) {
+      int start = i++;
+      while (i < length && !zx_truth(own_property(value, number_text(i)))) {
+        i++;
+      }
+      zxv_append(shape->items,
+                 zx_join("<", number_text(i - start),
+                         i - start == 1 ? " empty item>" : " empty items>"));
+      shape->numbers = 0;
+      continue;
+    }
+    int getter = zx_truth(zx_get(property, "get"));
+    int setter = zx_truth(zx_get(property, "set"));
+    Value item = zx_get(property, "value");
+    shape->numbers &= zxv_is_number(item) || branded(item, "BigInt");
+    zxv_append(shape->items, getter   ? zx(setter ? "[Getter/Setter]" : "[Getter]")
+                             : setter ? zx("[Setter]")
+                                      : inspect(how, item, depth + 1));
+    i++;
+  }
+  shape->listed = zx_length(shape->items);
+  if (i < length) {
+    zxv_append(shape->items, zx_join("... ", number_text(length - i),
+                                     length - i == 1 ? " more item" : " more items"));
+  }
+}
+
+static void add_entries(const Inspection *how, Shape *shape, Value value, int map,
+                        int size, int depth) {
+  Value iterator = zx_method(value, "entries");
+  for (int i = 0; i < size && i < 100; i++) {
+    Value pair = zx_get(zx_method(iterator, "next"), "value");
+    Value item = inspect(how, zx_get(pair, 1), depth + 1);
+    if (map) {
+      item = zx_join(inspect(how, zx_get(pair, 0), depth + 1), " => ", item);
+    }
+    zxv_append(shape->items, item);
+  }
+  if (size > 100) {
+    zxv_append(shape->items, zx_join("... ", number_text(size - 100),
+                                     size == 101 ? " more item" : " more items"));
+  }
+}
+
+static void add_property(const Inspection *how, Shape *shape, Value value, Value key,
+                         int depth) {
+  Value property = own_property(value, key);
+  if (!zx_truth(property)) {
+    return;
+  }
+  Value prefix = zx_truth(zx_get(property, "enumerable"))
+                     ? zx_join(key_text(key), ": ")
+                     : zx_join("[", zx_text(key), "]: ");
+  int getter = zx_truth(zx_get(property, "get"));
+  int setter = zx_truth(zx_get(property, "set"));
+  Value text = getter   ? zx(setter ? "[Getter/Setter]" : "[Getter]")
+               : setter ? zx("[Setter]")
+                        : inspect(how, zx_get(property, "value"), depth + 1);
+  zxv_append(shape->items, zx_join(prefix, text));
+}
+
+static int index_key(Value key) {
+  int first = zxv_is_string(key) && zx_length(key) ? zx_char_code(key, 0) : 0;
+  return first >= '0' && first <= '9';
+}
+
+/* The properties that are listed by name. An error's text already has some of them. */
+static Value listed_keys(const Inspection *how, const Shape *shape, Value value,
+                         int indexed, int error) {
+  Value keys = zxv_property_keys(value), listed = zx_array();
+  int start = 0;
+  if (indexed) {
+    /* Keys that are indexes come first. */
+    start = zx_length(keys);
+    while (start && !index_key(zx_get(keys, start - 1))) {
+      start--;
+    }
+  }
+  for (int i = start; i < zx_length(keys); i++) {
+    Value key = zx_get(keys, i), property = own_property(value, key);
+    int shown = zx_truth(property) && zx_truth(zx_get(property, "enumerable"));
+    if (error && zxv_is_string(key)) {
+      if (zx_equal(key, "name") || zx_equal(key, "message") || zx_equal(key, "stack")) {
+        shown = shown && zxv_find(shape->base, zx_text(zx_get(value, key)), 0) < 0;
+      } else {
+        shown |= zx_equal(key, "cause") || zx_equal(key, "errors");
+      }
+    } else if (how->hidden && !indexed && zx_truth(property)) {
+      shown = 1;
+    }
+    if (shown) {
+      zxv_append(listed, key);
+    }
+  }
+  return listed;
+}
+
+/* The arguments of a function: `callee` can't be read. */
+static int arguments_list(Value value) {
+  Value callee = own_property(value, zx("callee"));
+  return zx_truth(callee) && zx_truth(zx_get(callee, "get")) &&
+         zx_truth(own_property(value, WELL_KNOWN("iterator")));
+}
+
+static Value circular_mark(const Inspection *how, Value value, Value frame) {
+  Value id = zx_get(frame, 1);
+  if (!zx_truth(id)) {
+    int at = (int)zxv_index(how->refs, value, 0);
+    if (at < 0) {
+      at = zx_length(how->refs);
+      zxv_append(how->refs, value);
+    }
+    id = number_text(at + 1);
+    zx_set(frame, 1, id);
+  }
+  return zx_join("[Circular *", id, "]");
+}
+
+static Value inspect_value(Value value) {
+  Inspection how = {zx_array(), zx_array(), 2, 0};
+  return inspect(&how, value, 0);
+}
+
+/* What the object says about itself, as decimal and date libraries do. */
+static Value custom_text(const Inspection *how, Value value, int depth) {
+  Value method =
+      zx_get(value, zxv_call1(ENGINE_SYMBOL_FOR, zx("nodejs.util.inspect.custom")));
+  if (!callable(method)) {
+    return zx_undefined();
+  }
+  Value result = zxv_call_receiver(
+      method, value,
+      zx_list(how->limit - depth, zx_object(), zxv_callback(inspect_value)));
+  if (zxv_same(result, value)) {
+    return zx_undefined();
+  }
+  if (!object(result)) {
+    return zx_text(result);
+  }
+  return inspect(how, result, depth);
+}
+
+static Value shape_text(const Inspection *how, const Shape *shape, int array,
+                        int depth) {
+  Value frame = zx_get(how->path, depth), open = shape->open, items = shape->items;
+  Value base = shape->base;
+  if (zx_truth(zx_get(frame, 1))) {
+    Value mark = zx_join("<ref *", zx_get(frame, 1), "> ");
+    if (zx_length(base)) {
+      base = zx_join(mark, base);
+    } else {
+      open = zx_join(mark, open);
+    }
+  }
+  int indent = depth * 2, spare = zx_length(base) ? 1 : 0;
+  if (spare) {
+    open = zx_join(base, " ", open);
+  }
+  Value rows = array && zx_length(items) > 6
+                   ? group(items, indent, shape->numbers, shape->listed)
+                   : items;
+  Value line = zx_join(open, " ", zxv_join_items(rows, zx(", ")), " ", shape->close);
+  if (zxv_same(rows, items) && zx_length(line) - spare + indent + 9 <= 80 &&
+      zxv_find(line, zx("\n"), 0) < 0 && zx_length(how->path) - depth <= 3) {
+    return line;
+  }
+  Value pad = spaces(indent);
+  return zx_join(open, "\n", pad, "  ", zxv_join_items(rows, zx_join(",\n", pad, "  ")),
+                 "\n", pad, shape->close);
+}
+
+/* Each active frame of the path holds a value and its optional circular reference
+ * number. Completed siblings leave the path, so shared children print normally. */
+static Value inspect(const Inspection *how, Value value, int depth) {
   int kind = zxv_value_type(value);
   if (kind == ZXV_STRING) {
     return quoted(value);
@@ -151,140 +569,116 @@ static Value inspect(Value value, Value path, Value refs, int depth, int limit,
   if (!object(value)) {
     return zx_text(value);
   }
-  Value label = zx("");
-  if (kind == ZXV_FUNCTION) {
-    Value name = zx_get(value, "name");
-    Value proto = zxv_call2(descriptor, value, zx("prototype"));
-    if (zx_truth(proto) && !zx_truth(zx_get(proto, "writable"))) {
-      label =
-          zx_truth(name) ? zx_join("[class ", name, "]") : zx("[class (anonymous)]");
-    } else {
-      label = zx_truth(name) ? zx_join("[Function: ", name, "]")
-                             : zx("[Function (anonymous)]");
-    }
-  }
   for (int i = 0; i < depth; i++) {
-    Value frame = zx_get(path, i);
+    Value frame = zx_get(how->path, i);
     if (zxv_same(value, zx_get(frame, 0))) {
-      Value id = zx_get(frame, 1);
-      if (!zx_truth(id)) {
-        int j = 0;
-        while (j < zx_length(refs) && !zxv_same(zx_get(refs, j), value)) {
-          j++;
-        }
-        if (j == zx_length(refs)) {
-          zxv_append(refs, value);
-        }
-        id = number_text(j + 1);
-        zx_set(frame, 1, id);
-      }
-      return zx_join("[Circular *", id, "]");
+      return circular_mark(how, value, frame);
     }
   }
-  int array = kind == ZXV_ARRAY, map = branded(value, "Map"),
-      set = branded(value, "Set");
-  Value keys = array || map || set ? zx_array() : zxv_property_keys(value);
-  int n = array        ? zx_length(value)
-          : map || set ? zx_number(zx_get(value, "size"))
-                       : zx_length(keys);
-  Value open = zx(array ? "[" : "{");
-  if (map || set) {
-    open = zx_join(map ? "Map(" : "Set(", number_text(n), ") {");
+  Value custom = custom_text(how, value, depth);
+  if (!missing(custom)) {
+    return custom;
   }
-  Value close = zx(array ? "]" : "}");
-  if (kind == ZXV_FUNCTION && !hidden && !zx_length(zxv_keys(value))) {
-    return label;
+  Shape shape = {
+      constructor_name(value), zx(""), zx(""), zx("{"), zx("}"), zx_array(), 0, 1};
+  Value tag_key = WELL_KNOWN("toStringTag"), tag = zx_get(value, tag_key);
+  Value own_tag = own_property(value, tag_key);
+  if (zxv_is_string(tag) &&
+      !(zx_truth(own_tag) &&
+        (how->hidden || zx_truth(zx_get(own_tag, "enumerable"))))) {
+    shape.tag = tag;
   }
-  if (!n && !(hidden && array)) {
-    return zx_join(open, close);
+  Value state = kind == ZXV_OBJECT ? zxv_call1(ENGINE_STATE_NAME, value) : zx("");
+  int array = kind == ZXV_ARRAY, bytes = branded(value, "TypedArray");
+  int map = branded(value, "Map"), set = branded(value, "Set");
+  int buffer = branded(value, "ArrayBuffer"), view = branded(value, "DataView");
+  int weak = branded(value, "WeakMap") || branded(value, "WeakSet");
+  int error = 0, indexed = array || bytes;
+  int size = indexed      ? zx_length(value)
+             : map || set ? (int)zx_number(zx_get(value, "size"))
+                          : 0;
+  int special =
+      buffer || view || weak || kind == ZXV_PROMISE || branded(value, "Promise");
+  if (indexed) {
+    int plain = array && zx_equal(shape.constructor, "Array") && !zx_length(shape.tag);
+    Value name = bytes ? tag : zx("Array");
+    char *fallback = zxv_utf8(name);
+    shape.open = plain ? zx("[") : zx_join(sized_prefix(&shape, fallback, size), "[");
+    free(fallback);
+    shape.close = zx("]");
+  } else if (map || set) {
+    shape.open = zx_join(sized_prefix(&shape, map ? "Map" : "Set", size), "{");
+  } else if (kind == ZXV_FUNCTION) {
+    shape.base = function_text(value, &shape);
+  } else if (zx_equal(state, "RegExp") || zx_equal(state, "Date")) {
+    int date = zx_equal(state, "Date");
+    double time = date ? zx_number(zx_method(value, "getTime")) : NAN;
+    shape.base =
+        time == time ? zx_method(value, "toISOString") : zx_method(value, "toString");
+    if (!zxv_equal(shape.constructor, state)) {
+      shape.base =
+          zx_join(shape_prefix(&shape, date ? "Date" : "RegExp", zx("")), shape.base);
+    }
+  } else if (zx_truth(zxv_call1(ENGINE_IS_ERROR, value))) {
+    error = 1;
+    shape.base = error_text(value, &shape, depth);
+  } else if (special) {
+    shape.open = zx_join(shape_prefix(&shape, "Object", zx("")), "{");
+  } else {
+    Value boxed = boxed_text(value, &shape);
+    if (!missing(boxed)) {
+      shape.base = boxed;
+      indexed = zxv_boxed_is(value, 2);
+    } else if (arguments_list(value)) {
+      shape.open = zx("[Arguments] {");
+    } else if (!zx_equal(shape.constructor, "Object") || zx_length(shape.tag)) {
+      shape.open = zx_join(shape_prefix(&shape, "Object", zx("")), "{");
+    }
   }
-  if (zx_length(label)) {
-    open = zx_join(label, " ", open);
+  Value keys = listed_keys(how, &shape, value, indexed, error);
+  int more = array && how->hidden;
+  if (!size && !special && !more && !zx_length(keys)) {
+    return zx_length(shape.base) ? shape.base : zx_join(shape.open, shape.close);
   }
-  if (depth > limit && n) {
-    return zx(array ? "[Array]" : map ? "[Map]" : set ? "[Set]" : "[Object]");
+  if (depth > how->limit) {
+    Value name = shape_prefix(&shape, array ? "Array" : "Object", zx(""));
+    return zx_join("[", zxv_units(name, 0, zx_length(name) - 1), "]");
   }
-  Value frame = zx_list(value, zx_undefined());
-  zx_set(path, depth, frame);
-  zx_set(path, "length", depth + 1);
-  Value items = zx_array();
-  Value iterator = map || set ? zx_method(value, "entries") : zx_undefined();
-  int numbers = 1;
-  int count = array && n > 100 ? 100 : n;
-  for (int i = 0; i < count; i++) {
-    Value prefix = zx(""), item;
-    if (map || set) {
-      Value pair = zx_get(zx_method(iterator, "next"), "value");
-      if (map) {
-        prefix = zx_join(inspect(zx_get(pair, 0), path, refs, depth + 1, limit, hidden),
-                         " => ");
-      }
-      item = zx_get(pair, 1);
+  zx_set(how->path, depth, zx_list(value, zx_undefined()));
+  zx_set(how->path, "length", depth + 1);
+  if (array || bytes) {
+    add_elements(how, &shape, value, size, depth);
+  } else if (map || set) {
+    add_entries(how, &shape, value, map, size, depth);
+  } else if (buffer) {
+    zxv_append(shape.items, buffer_contents(value));
+    add_named(how, &shape, value, "byteLength", depth);
+  } else if (view) {
+    add_named(how, &shape, value, "byteLength", depth);
+    add_named(how, &shape, value, "byteOffset", depth);
+    add_named(how, &shape, value, "buffer", depth);
+  } else if (weak) {
+    zxv_append(shape.items, zx("<items unknown>"));
+  } else if (special) {
+    Value info = zxv_promise_info(value), status = zx_get(info, 0);
+    if (zx_equal(status, "pending")) {
+      zxv_append(shape.items, zx("<pending>"));
     } else {
-      Value key = array ? number_text(i) : zx_get(keys, i);
-      Value prop = zxv_call2(descriptor, value, key);
-      if (!zx_truth(prop)) {
-        if (array) {
-          int start = i;
-          while (i + 1 < count &&
-                 !zx_truth(zxv_call2(descriptor, value, number_text(i + 1)))) {
-            i++;
-          }
-          zxv_append(items, zx_join("<", number_text(i - start + 1),
-                                    start == i ? " empty item>" : " empty items>"));
-          numbers = 0;
-        }
-        continue;
-      }
-      int enumerable = zx_truth(zx_get(prop, "enumerable"));
-      if (!hidden && !enumerable) {
-        continue;
-      }
-      if (!array) {
-        prefix = enumerable ? zx_join(key_text(key), ": ")
-                            : zx_join("[", zx_text(key), "]: ");
-      }
-      int getter = zx_truth(zx_get(prop, "get")),
-          setter = zx_truth(zx_get(prop, "set"));
-      if (getter || setter) {
-        zxv_append(items,
-                   zx_join(prefix, getter ? (setter ? "[Getter/Setter]" : "[Getter]")
-                                          : "[Setter]"));
-        continue;
-      }
-      item = zx_get(prop, "value");
+      Value result = inspect(how, zx_get(info, 1), depth + 1);
+      zxv_append(shape.items, zx_equal(status, "rejected")
+                                  ? zx_join("<rejected> ", result)
+                                  : result);
     }
-    if (!zxv_is_number(item) && !branded(item, "BigInt")) {
-      numbers = 0;
-    }
-    zxv_append(items,
-               zx_join(prefix, inspect(item, path, refs, depth + 1, limit, hidden)));
   }
-  if (count < n) {
-    zxv_append(items, zx_join("... ", number_text(n - count),
-                              n - count == 1 ? " more item" : " more items"));
+  if (more) {
+    zxv_append(shape.items, zx_join("[length]: ", number_text(size)));
   }
-  if (array && hidden) {
-    zxv_append(items, zx_join("[length]: ", number_text(n)));
+  for (int i = 0; i < zx_length(keys); i++) {
+    add_property(how, &shape, value, zx_get(keys, i), depth);
+    shape.numbers = 0;
+    shape.listed = zx_length(shape.items);
   }
-  if (zx_truth(zx_get(frame, 1))) {
-    open = zx_join("<ref *", zx_get(frame, 1), "> ", open);
-  }
-  if (!zx_length(items)) {
-    return zx_join(open, close);
-  }
-  int indent = depth * 2;
-  Value rows = array && zx_length(items) > 6
-                   ? group(items, indent, numbers, zx_length(items) - (count < n))
-                   : items;
-  Value line = zx_join(open, " ", zxv_join_items(rows, zx(", ")), " ", close);
-  if (zxv_same(rows, items) && zx_length(line) + indent + 9 <= 80 &&
-      zxv_find(line, zx("\n"), 0) < 0 && zx_length(path) - depth <= 3) {
-    return line;
-  }
-  Value pad = spaces(indent);
-  return zx_join(open, "\n", pad, "  ", zxv_join_items(rows, zx_join(",\n", pad, "  ")),
-                 "\n", pad, close);
+  return shape_text(how, &shape, array || bytes, depth);
 }
 
 static Value json_text(Value value, Value unused) {
@@ -329,11 +723,12 @@ static Value render(Value value, int code) {
   if ((!code || code == 's') && zxv_is_string(value)) {
     return value;
   }
-  return inspect(value, zx_array(), zx_array(), 0,
-                 code == 's'   ? 0
-                 : code == 'o' ? 4
-                               : 2,
-                 code == 'o');
+  Inspection how = {zx_array(), zx_array(),
+                    code == 's'   ? 0
+                    : code == 'o' ? 4
+                                  : 2,
+                    code == 'o'};
+  return inspect(&how, value, 0);
 }
 
 static Value formatConsole(Value args) {

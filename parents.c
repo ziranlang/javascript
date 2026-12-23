@@ -629,11 +629,54 @@ static void add_error_stack(Value it) {
                "configurable", 1));
 }
 
+/* The lines of TRACE after those of this module, and after the call of UNTIL. */
+static Value trace_after(Value trace, Value until) {
+  Value name = callable(until) ? zx_get(until, "name") : zx("");
+  Value lines = zxv_split(trace, zx("\n    at ")), kept = zx_array();
+  int named = zxv_is_string(name) && zx_length(name) > 0, first = 1;
+  Value call = named ? zx_join(name, " (") : zx("");
+  int length = zx_length(lines);
+  for (int i = 1; i < length; i++) {
+    Value line = zx_get(lines, i);
+    if (zxv_find(line, zx("javascript/parents.c"), 0) >= 0) {
+      first = i + 1;
+    } else if (named && zxv_starts_with(line, call)) {
+      first = i + 1;
+      break;
+    }
+  }
+  for (int i = first; i < length; i++) {
+    zxv_append(kept, zx_get(lines, i));
+  }
+  return zx_length(kept)
+             ? zxv_concat(zx("\n    at "), zxv_join_items(kept, zx("\n    at ")))
+             : zx("");
+}
+
+static Value capture_stack(Value unused, Value args) {
+  (void)unused;
+  Value target = zx_get(args, 1), until = zx_get(args, 2);
+  if (!object(target)) {
+    type_error("Invalid object passed to captureStackTrace");
+  }
+  Value title = error_string(zx_undefined(), zx_list(target));
+  Value trace = trace_after(zx_get(zxv_error(zx("")), "stack"), until);
+  hidden(target, zx("stack"), zxv_concat(title, trace));
+  return zx_undefined();
+}
+
+static void add_error_capture(Value it) {
+  hidden(
+      zx_get(it, "constructor"), zx("captureStackTrace"),
+      zxv_bind_receiver(capture_stack, zx_undefined(), zx("captureStackTrace"), zx(2)));
+}
+
 static Value errorParent(Value kind) {
   (void)kind;
   Value it = error_parent(zxv_builtin(118), zx("Error"));
   add_error_text(it);
   add_error_stack(it);
+  add_error_capture(it);
   return it;
 }
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `console.log` writes classes, dates, patterns, errors, typed arrays, weak collections, promises and values that hold themselves as Node does.
+- `encoding` has `TextEncoder` and `TextDecoder` for UTF-8, UTF-16 and Windows-1252; `escape` has `escape` and `unescape`.
+- `Error.captureStackTrace` gives an object a `stack` that ends before a function.
 - What `JSON.parse` says about a wrong text names the sign, its place and the line, as V8 does.
 - An object that extends an error can be given a `stack` of its own.
 - `arguments` makes the arguments object of a function, which the runner made before, now with its iterator.

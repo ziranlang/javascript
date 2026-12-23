@@ -15,4 +15,6 @@ export declare function makeUTCDate(...args: any[]): number;
 
 export declare function clipDateTime(...args: any[]): number;
 
+export declare function connectLocale(...args: any[]): unknown;
+
 export declare function connectTemporal(...args: any[]): unknown;

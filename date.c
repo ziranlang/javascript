@@ -267,35 +267,55 @@ static Value first_locale(Value locales) {
   return object(locales) ? zx_method(locales, "toString") : locales;
 }
 
-static Value locale_text(double time, Value args, int day, int clock) {
-  Value options = zx_get(args, 2);
-  int utc = 0;
-  if (object(options)) {
-    Value zone = zx_get(options, "timeZone");
-    if (!zxv_same(zone, zx_undefined())) {
-      if (!zx_equal(zone, "UTC") && !zx_equal(zone, "GMT") &&
-          !zx_equal(zone, "Etc/UTC")) {
-        zxv_throw(zxv_range_error(zx("unsupported time zone")));
-      }
-      utc = 1;
+/* Writes what this module leaves to the locale data. */
+static Value format_date;
+
+static void connectLocale(Value formatDate) {
+  format_date = formatDate;
+}
+
+/* Without locale data a date has the three forms this module writes itself, and every
+ * other language gets the English one. SHOWN has the fields in the time zone of the
+ * options, or is undefined for the local one. Options for single fields are not read.
+ */
+static Value plain_text(double time, Value locales, Value shown, int day, int clock) {
+  Value locale = first_locale(locales);
+  int style = zx_equal(locale, "en-GB")                             ? JS_DATE_GB
+              : zx_equal(locale, "de-DE") || zx_equal(locale, "de") ? JS_DATE_DE
+                                                                    : JS_DATE_US;
+  double fields[7] = {0};
+  char text[64];
+  if (zxv_value_type(shown) == ZXV_ARRAY) {
+    for (int i = 0; i < 6; i++) {
+      fields[i] = zx_number(zx_get(shown, i)) - (i == 1);
     }
+  } else {
+    split(time, 0, fields);
   }
+  return zxv_string_from_utf8(text, js_date_locale(fields, style, day, clock, text));
+}
+
+static Value locale_text(double time, Value args, int day, int clock) {
+  Value locales = zx_get(args, 1), options = zx_get(args, 2), none = zx_undefined();
   double fields[7];
-  if (!split(time, utc, fields)) {
+  if (!split(time, 0, fields)) {
     return zx("Invalid Date");
   }
-  Value locale = first_locale(zx_get(args, 1));
-  int style = zxv_same(locale, zx_undefined()) || zx_equal(locale, "en-US") ||
-                      zx_equal(locale, "en")
-                  ? JS_DATE_US
-              : zx_equal(locale, "en-GB")                           ? JS_DATE_GB
-              : zx_equal(locale, "de-DE") || zx_equal(locale, "de") ? JS_DATE_DE
+  int style = zxv_same(locales, none) || zx_equal(locales, "en-US") ? JS_DATE_US
+              : zx_equal(locales, "en-GB")                          ? JS_DATE_GB
+              : zx_equal(locales, "de-DE")                          ? JS_DATE_DE
                                                                     : -1;
-  if (style < 0) {
-    zxv_throw(zxv_range_error(zx("unsupported date locale")));
+  if (style >= 0 && zxv_same(options, none)) {
+    char text[64];
+    return zxv_string_from_utf8(text, js_date_locale(fields, style, day, clock, text));
   }
-  char text[64];
-  return zxv_string_from_utf8(text, js_date_locale(fields, style, day, clock, text));
+  if (!callable(format_date)) {
+    zxv_throw(zxv_range_error(zx("this program has no locale data for dates")));
+  }
+  Value needs = zx((day ? 1 : 0) + (clock ? 2 : 0));
+  Value text =
+      zxv_call_receiver(format_date, none, zx_list(time, locales, options, needs));
+  return zxv_is_string(text) ? text : plain_text(time, locales, text, day, clock);
 }
 
 /* Generic, unlike the other methods: any object with toISOString will do. */
@@ -538,8 +558,9 @@ static Value copyDate(Value date) {
 }
 
 static void zx_module_init(void) {
-  make_instant = zx_undefined();
+  make_instant = format_date = zx_undefined();
   zxv_export("connectTemporal", zxv_callback(connectTemporal));
+  zxv_export("connectLocale", zxv_callback(connectLocale));
   zxv_export("clipDateTime", zxv_callback(clipDateTime));
   zxv_export("makeUTCDate", zxv_callback(makeUTCDate));
   zxv_export("parseISODateUTC", zxv_callback(parseISODateUTC));

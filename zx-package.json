@@ -30,6 +30,10 @@
       "source": "clone.c",
       "kind": "library"
     },
+    "date-locale": {
+      "source": "date-locale.c",
+      "kind": "library"
+    },
     "date": {
       "source": "date.c",
       "kind": "library"

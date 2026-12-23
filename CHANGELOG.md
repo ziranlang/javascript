@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` of a date take every language and option. On a computer without language data they are English, in the right time zone.
 - `console.log` writes classes, dates, patterns, errors, typed arrays, weak collections, promises and values that hold themselves as Node does.
 - `encoding` has `TextEncoder` and `TextDecoder` for UTF-8, UTF-16 and Windows-1252; `escape` has `escape` and `unescape`.
 - `Error.captureStackTrace` gives an object a `stack` that ends before a function.

@@ -1,8 +1,9 @@
 /* The arguments object of a strict function, made from the list of its arguments. */
 #include <zx.h>
 #include "common.h"
+#include "builtins.h"
 
-static Value denied, iterator_key;
+static Value denied, iterator_key, key;
 
 static Value restricted(Value unused, Value args) {
   (void)unused;
@@ -21,16 +22,19 @@ static Value argumentsObject(Value list) {
   zxv_define_property(
       it, zx("length"),
       zx_props("value", count, "writable", 1, "enumerable", 0, "configurable", 1));
-  zxv_define_property(it, zx("callee"),
-                      zx_props("get", denied, "set", denied, "enumerable", 0,
-                               "configurable", 0));
+  zxv_define_property(
+      it, zx("callee"),
+      zx_props("get", denied, "set", denied, "enumerable", 0, "configurable", 0));
   zxv_define_property(it, iterator_key,
                       zx_props("value", zx_get(list, "values"), "writable", 1,
                                "enumerable", 0, "configurable", 1));
+  /* Object.prototype.toString answers with this name. */
+  zxv_call(ENGINE_STATE_SET, zx_list(it, key, "Arguments", zx_undefined()));
   return it;
 }
 
 static void zx_module_init(void) {
+  key = zxv_object();
   denied = zxv_bind_receiver(restricted, zx_undefined(), zx(""), zx(0));
   iterator_key = WELL_KNOWN("iterator");
   zxv_export("argumentsObject", zxv_callback(argumentsObject));

@@ -514,6 +514,12 @@ static Value abstract_view(Value args) {
   return zx_undefined();
 }
 
+static Value is_view(Value unused, Value args) {
+  (void)unused;
+  Value class = zxv_userdata_class(zx_get(args, 1));
+  return zx_bool(zx_equal(class, "TypedArray") || zx_equal(class, "DataView"));
+}
+
 static Value viewParent(Value kind) {
   Value it = zxv_object();
   Value constructor =
@@ -528,6 +534,10 @@ static Value viewParent(Value kind) {
        zx_undefined());
   add_view_members(it, constructor, kind);
   hidden(it, symbol_key(zx("iterator")), zx_get(it, "values"));
+  Value list = zxv_kind_parent(zx(KIND_LIST));
+  if (object(list) && object(zxv_call2(ENGINE_OWN, it, zx("toString")))) {
+    hidden(it, zx("toString"), zx_get(list, "toString"));
+  }
   return it;
 }
 
@@ -545,6 +555,10 @@ static Value numericParent(Value kind) {
     tag(it, view_name(which));
     if (!zx_equal(view_name(which), "DataView")) {
       add_species(constructor);
+    }
+    if (which == 0) {
+      hidden(constructor, zx("isView"),
+             zxv_bind_receiver(is_view, zx_undefined(), zx("isView"), zx(1)));
     }
   }
   add_view_members(it, constructor, kind);

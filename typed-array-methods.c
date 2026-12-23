@@ -91,17 +91,20 @@ static Value slice(Value receiver, Value args, Value method) {
 
 static Value subarray(Value receiver, Value args, Value method) {
   double length = fmax(raw_length(receiver), 0);
+  /* Converting an operand can shorten the buffer, which moves this. */
+  double offset = zx_number(zx_get(receiver, "byteOffset"));
   double first = position(zx_get(args, 0), length, 0);
   int open = missing(zx_get(args, 1)) && zx_truth(ask(TRACKS, receiver));
   double count = fmax(position(zx_get(args, 1), length, length) - first, 0);
+  (void)method;
   Value class = species_class(own_class(receiver));
-  if (missing(class)) {
-    return zxv_call_this(method, receiver,
-                         open ? zx_list(first) : zx_list(first, first + count));
-  }
   double width = zx_number(zx_get(receiver, "BYTES_PER_ELEMENT"));
   Value buffer = zx_get(receiver, "buffer");
-  double offset = zx_number(zx_get(receiver, "byteOffset")) + first * width;
+  offset += first * width;
+  if (missing(class)) {
+    return zxv_call(ENGINE_NUMERIC, zx_list(view_kind(receiver), NEW_VIEW, buffer,
+                                            offset, open ? zx_undefined() : zx(count)));
+  }
   return make(class, receiver,
               open ? zx_list(buffer, offset) : zx_list(buffer, offset, count));
 }

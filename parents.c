@@ -190,7 +190,8 @@ static Value numberParent(Value kind) {
 static Value bigParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
-  add_big_statics(plain_constructor(it, zxv_callback(make_integer), "BigInt", 1));
+  add_big_function(it);
+  add_big_statics(it);
   add_big_methods(it);
   return it;
 }
@@ -198,7 +199,8 @@ static Value bigParent(Value kind) {
 static Value symbolParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
-  add_symbol_statics(plain_constructor(it, zxv_callback(make_symbol), "Symbol", 0));
+  add_symbol_function(it);
+  add_symbol_statics(it);
   add_symbol_methods(it);
   return it;
 }

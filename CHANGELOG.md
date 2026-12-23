@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A program carries the functions `Symbol` and `BigInt` only when it can reach them.
 - `Symbol` and `BigInt` are functions of this module, in every realm; the runner makes keys and integers from plain values only.
 - Every realm has the methods of `Object.prototype`, `Function.prototype` and plain values: `parents` makes them, and the entries `primitive`, `function` and `object-prototype` are gone.
 - The modules get the runner's functions and symbols themselves; the installers take no operands.

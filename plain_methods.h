@@ -208,24 +208,34 @@ static Value unsigned_integer(Value unused, Value args) {
 }
 
 static void add_big_statics(Value it) {
-  METHOD(it, "asUintN", 2, unsigned_integer);
-  METHOD(it, "asIntN", 2, signed_integer);
+  Value big = zx_get(it, "constructor");
+  METHOD(big, "asUintN", 2, unsigned_integer);
+  METHOD(big, "asIntN", 2, signed_integer);
 }
 
 /* BODY gets the target of `new`, undefined for a call, and a list of the arguments. */
-static Value plain_constructor(Value it, Value body, const char *name, int length) {
+static void plain_constructor(Value it, Value body, const char *name, int length) {
   Value maker = call(ENGINE_WRAP, body, zx(3), zx(2), zx(1));
   named(maker, zx(name), length);
   zxv_define_property(
       maker, zx("prototype"),
       zx_props("value", it, "writable", 0, "enumerable", 0, "configurable", 0));
   hidden(it, zx("constructor"), maker);
-  return maker;
+}
+
+/* Code reaches these functions only by naming a constructor. */
+static void add_big_function(Value it) {
+  plain_constructor(it, zxv_callback(make_integer), "BigInt", 1);
+}
+
+static void add_symbol_function(Value it) {
+  plain_constructor(it, zxv_callback(make_symbol), "Symbol", 0);
 }
 
 /* The well-known symbols, Symbol.for and Symbol.keyFor. Code that names a well-known
  * one gets it directly. */
-static void add_symbol_statics(Value symbol) {
+static void add_symbol_statics(Value it) {
+  Value symbol = zx_get(it, "constructor");
   static const char *const names[] = {
       "asyncDispose", "asyncIterator", "dispose",  "hasInstance", "isConcatSpreadable",
       "iterator",     "match",         "matchAll", "metadata",    "replace",

@@ -1,4 +1,2 @@
 // Generated from the ZX01 image descriptor table.
 export declare function numberOperand(...args: any[]): any;
-
-export declare function installNumber(...args: any[]): unknown;

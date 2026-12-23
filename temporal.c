@@ -33,7 +33,7 @@ static const char *const temporal_clock_fields[] = {
     "hour", "minute", "second", "millisecond", "microsecond", "nanosecond"};
 static const int temporal_limits[] = {24, 60, 60, 1000, 1000, 1000};
 
-/* The key only this module holds, and the operations the frontend supplies. */
+/* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, make_bigint;
 static Value temporal_object, prototypes;
 
@@ -1309,7 +1309,7 @@ static void temporal_members(Value proto, int kind) {
   }
 }
 
-static Value temporal_class(Value exoticNew, Value proto, int kind) {
+static Value temporal_class(Value proto, int kind) {
   static const char *const statics[] = {"from", "compare", "fromEpochNanoseconds",
                                         "fromEpochMilliseconds"};
   static const int lengths[] = {3, 0, 3, 2, 2, 1, 2, 0};
@@ -1327,8 +1327,7 @@ static Value temporal_class(Value exoticNew, Value proto, int kind) {
     define_method(record, statics[i], i == 1 ? 2 : 1,
                   zxv_bind_receiver(temporal_static, context, zx(statics[i]), zx(1)));
   }
-  return constructor_new(exoticNew, record, zx(kind), temporal_call,
-                         temporal_construct);
+  return constructor_new(record, zx(kind), temporal_call, temporal_construct);
 }
 
 static Value getTemporal(void) {
@@ -1341,12 +1340,7 @@ static Value instantFromMilliseconds(double time) {
                          zx_list(zx_undefined(), time));
 }
 
-/* The frontend supplies the engine operations in the order of engine.h, the
- * delegating-object constructor, the hidden object state, BigInt,
- * Symbol.toPrimitive and Symbol.toStringTag. */
-static void installTemporal(Value operations, Value exoticNew, Value stateSet,
-                            Value stateGet, Value makeBigInt, Value primitiveKey,
-                            Value tagKey) {
+static void installTemporal(void) {
   static const struct {
     const char *name;
     int kind;
@@ -1357,11 +1351,12 @@ static void installTemporal(Value operations, Value exoticNew, Value stateSet,
   if (!absent(temporal_object)) {
     return;
   }
-  engine_install(operations, primitiveKey);
+  engine_install();
+  Value tagKey = WELL_KNOWN("toStringTag");
   state_key = zx_object();
-  state_set = stateSet;
-  state_get = stateGet;
-  make_bigint = makeBigInt;
+  state_set = ENGINE_STATE_SET;
+  state_get = ENGINE_STATE_GET;
+  make_bigint = ENGINE_BIGINT;
   prototypes = zx_array();
   Value namespace = zx_object();
   temporal_tag(namespace, tagKey, "Temporal");
@@ -1370,7 +1365,7 @@ static void installTemporal(Value operations, Value exoticNew, Value stateSet,
     zxv_append(prototypes, proto);
     temporal_tag(proto, tagKey, temporal_names[kind]);
     temporal_members(proto, kind);
-    Value constructor = temporal_class(exoticNew, proto, kind);
+    Value constructor = temporal_class(proto, kind);
     zxv_define_property(
         proto, zx("constructor"),
         zx_props("value", constructor, "writable", 1, "configurable", 1));

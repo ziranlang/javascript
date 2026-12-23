@@ -550,21 +550,18 @@ static void add(Value target, const char *name, Value function) {
 #define METHOD(target, name, length, function, context)                                \
   add((target), (name), zxv_bind_receiver(function, (context), zx(name), zx(length)))
 
-/* The frontend supplies the engine's function wrapper and property reader, the
- * AggregateError constructor and three well-known symbols. Every module that looks at
- * promises gives the returned prototype to the engine as its own. */
-static Value installPromise(Value wrap, Value ownProperty, Value aggregateError,
-                            Value species_symbol, Value iterator_symbol,
-                            Value tag_symbol) {
+/* Every module that looks at promises gives the returned prototype to the engine as its
+ * own. */
+static Value installPromise(void) {
   if (installed) {
     return prototype;
   }
-  own_property = ownProperty;
-  aggregate_error = aggregateError;
-  species_key = species_symbol;
-  iterator_key = iterator_symbol;
+  own_property = ENGINE_OWN;
+  aggregate_error = ENGINE_AGGREGATE_ERROR;
+  species_key = WELL_KNOWN("species");
+  iterator_key = WELL_KNOWN("iterator");
   Value none = zx_undefined();
-  promise = zx_call(wrap, zxv_callback(construct), 3, 0, 1);
+  promise = zx_call(ENGINE_WRAP, zxv_callback(construct), 3, 0, 1);
   prototype = zx_get(promise, "prototype");
   zxv_define_property(promise, zx("prototype"),
                       zx_props("value", prototype, "writable", 0));
@@ -588,7 +585,7 @@ static Value installPromise(Value wrap, Value ownProperty, Value aggregateError,
   METHOD(prototype, "then", 2, then_method, none);
   METHOD(prototype, "catch", 1, catch_method, none);
   METHOD(prototype, "finally", 1, finally_method, none);
-  zxv_define_property(prototype, tag_symbol,
+  zxv_define_property(prototype, WELL_KNOWN("toStringTag"),
                       zx_props("value", "Promise", "configurable", 1));
   zxv_awaitable_parent(prototype);
   installed = 1;
@@ -598,11 +595,7 @@ static Value installPromise(Value wrap, Value ownProperty, Value aggregateError,
 /* The parent of awaitables for the code that sets none itself. */
 static Value promiseParent(Value kind) {
   (void)kind;
-  Value symbols = zxv_builtin(131);
-  return installPromise(zxv_builtin(185), zxv_builtin(145), zxv_builtin(125),
-                        zxv_call1(symbols, zx("species")),
-                        zxv_call1(symbols, zx("iterator")),
-                        zxv_call1(symbols, zx("toStringTag")));
+  return installPromise();
 }
 
 static void zx_module_init(void) {

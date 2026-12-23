@@ -34,8 +34,7 @@ static Value constructor_value_type(Value unused, Value args) {
 }
 
 /* CALL and CONSTRUCT run as f(context, [record, arguments, new target]). */
-static Value constructor_new(Value exoticNew, Value record, Value context,
-                             Value (*call)(Value, Value),
+static Value constructor_new(Value record, Value context, Value (*call)(Value, Value),
                              Value (*construct)(Value, Value)) {
   Value none = zx_undefined();
   Value methods =
@@ -51,6 +50,6 @@ static Value constructor_new(Value exoticNew, Value record, Value context,
               zxv_bind_method(forward_object, engine_prevent),
               zxv_bind_method(call, context), zxv_bind_method(construct, context),
               zxv_bind_method(constructor_value_type, none));
-  return zxv_invoke(exoticNew, methods, record, zx(KIND_CALLABLE | KIND_CONSTRUCTIBLE),
-                    zx_undefined());
+  return zxv_invoke(ENGINE_EXOTIC_NEW, methods, record,
+                    zx(KIND_CALLABLE | KIND_CONSTRUCTIBLE), zx_undefined());
 }

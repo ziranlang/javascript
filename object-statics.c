@@ -1,59 +1,45 @@
 #include <zx.h>
 #include "common.h"
 
-/* The static methods of the Object function, in the order the compiler passes
- * their engine operations, with the length of each. */
-static const struct {
-  const char *name;
-  int length;
-} object_statics[] = {
-    {"assign", 2},
-    {"create", 2},
-    {"defineProperties", 2},
-    {"defineProperty", 3},
-    {"entries", 1},
-    {"freeze", 1},
-    {"getOwnPropertyDescriptor", 2},
-    {"getOwnPropertyDescriptors", 1},
-    {"getOwnPropertyNames", 1},
-    {"getOwnPropertySymbols", 1},
-    {"getPrototypeOf", 1},
-    {"groupBy", 2},
-    {"isExtensible", 1},
-    {"isFrozen", 1},
-    {"isSealed", 1},
-    {"keys", 1},
-    {"preventExtensions", 1},
-    {"seal", 1},
-    {"setPrototypeOf", 2},
-    {"values", 1},
-};
-
-/* Called with the Object function, the engine's own-property lookup and the
- * operations of its static methods. The compiler calls these directly where it
- * names them; this defines them, with their names and lengths, for code that
+/* METHOD has the engine's operation of that name. Code that names one calls it
+ * directly; this gives it its name and length and makes it a property, for code that
  * reads one as a value or reads the Object function as a value. */
-static void installObjectStatics(Value objectFunction, Value ownProperty,
-                                 Value methods) {
+static void add(Value method, const char *text, double length) {
+  Value name = zx(text), object = ENGINE_OBJECT;
+  zxv_define_property(method, zx("length"),
+                      zx_props("value", length, "configurable", 1));
+  zxv_define_property(method, zx("name"), zx_props("value", name, "configurable", 1));
+  if (zxv_same(zxv_call2(ENGINE_OWN, object, name), zx_undefined())) {
+    zxv_define_property(object, name,
+                        zx_props("value", method, "writable", 1, "configurable", 1));
+  }
+}
+
+static void installObjectStatics(void) {
   static int done;
   if (done) {
     return;
   }
-  int count = (int)(sizeof object_statics / sizeof *object_statics);
-  if (zxv_length(methods) != count) {
-    zxv_throw(zxv_error(zx("Object statics need one operation for each method")));
-  }
-  for (int i = 0; i < count; i++) {
-    Value method = zx_get(methods, i), name = zx(object_statics[i].name);
-    zxv_define_property(
-        method, zx("length"),
-        zx_props("value", zx_number(object_statics[i].length), "configurable", 1));
-    zxv_define_property(method, zx("name"), zx_props("value", name, "configurable", 1));
-    if (zxv_same(zxv_call2(ownProperty, objectFunction, name), zx_undefined())) {
-      zxv_define_property(objectFunction, name,
-                          zx_props("value", method, "writable", 1, "configurable", 1));
-    }
-  }
+  add(zxv_builtin(143), "assign", 2);
+  add(zxv_builtin(147), "create", 2);
+  add(zxv_builtin(149), "defineProperties", 2);
+  add(zxv_builtin(148), "defineProperty", 3);
+  add(zxv_builtin(138), "entries", 1);
+  add(zxv_builtin(150), "freeze", 1);
+  add(zxv_builtin(145), "getOwnPropertyDescriptor", 2);
+  add(zxv_builtin(146), "getOwnPropertyDescriptors", 1);
+  add(zxv_builtin(137), "getOwnPropertyNames", 1);
+  add(zxv_builtin(132), "getOwnPropertySymbols", 1);
+  add(zxv_builtin(103), "getPrototypeOf", 1);
+  add(zxv_builtin(142), "groupBy", 2);
+  add(zxv_builtin(153), "isExtensible", 1);
+  add(zxv_builtin(154), "isFrozen", 1);
+  add(zxv_builtin(155), "isSealed", 1);
+  add(zxv_builtin(21), "keys", 1);
+  add(zxv_builtin(152), "preventExtensions", 1);
+  add(zxv_builtin(151), "seal", 1);
+  add(zxv_builtin(156), "setPrototypeOf", 2);
+  add(zxv_builtin(136), "values", 1);
   done = 1;
 }
 

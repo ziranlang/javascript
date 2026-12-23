@@ -117,17 +117,16 @@ static void define(Value target, Value key, Value body) {
   define((target), zx(name),                                                           \
          zxv_bind_receiver(function, zx_undefined(), zx(name), zx(length)))
 
-/* The frontend supplies Function.prototype, the engine operation table,
- * Symbol.toPrimitive and the engine's bound function maker. */
-static void installFunction(Value functionPrototype, Value operations,
-                            Value primitiveKey, Value bindFunction) {
+/* Runs once per realm. */
+static void installFunction(void) {
+  Value functionPrototype = SHARED("Function");
   int realm = new_realm(&realms, functionPrototype);
   if (!realm) {
     return;
   }
   if (realm == 1) {
-    engine_install(operations, primitiveKey);
-    bind_function = bindFunction;
+    engine_install();
+    bind_function = ENGINE_BIND;
   }
   METHOD(functionPrototype, "call", 1, function_call);
   METHOD(functionPrototype, "apply", 2, function_apply);

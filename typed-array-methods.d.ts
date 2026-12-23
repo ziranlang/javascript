@@ -27,5 +27,3 @@ export declare function subarray(...args: any[]): any;
 export declare function slice(...args: any[]): any;
 
 export declare function at(...args: any[]): any;
-
-export declare function installView(...args: any[]): unknown;

@@ -132,18 +132,18 @@ static void tag(Value target, Value tag_key, const char *name) {
   }
 }
 
-/* The frontend supplies the three prototypes, the engine's own-property
- * reader and Number function, and Symbol.toPrimitive and Symbol.toStringTag. */
-static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
-                             Value bigintPrototype, Value ownProperty,
-                             Value numberFunction, Value primitiveKey, Value tagKey) {
+/* Runs once per realm. */
+static void installPrimitive(void) {
+  Value booleanPrototype = SHARED("Boolean"), symbolPrototype = SHARED("Symbol"),
+        bigintPrototype = SHARED("BigInt"), primitiveKey = WELL_KNOWN("toPrimitive"),
+        tagKey = WELL_KNOWN("toStringTag");
   int realm = new_realm(&realms, booleanPrototype);
   if (!realm) {
     return;
   }
   if (realm == 1) {
-    own_property = ownProperty;
-    number_function = numberFunction;
+    own_property = ENGINE_OWN;
+    number_function = ENGINE_NUMBER;
   }
   METHOD(booleanPrototype, "toString", 0, boolean_string);
   METHOD(booleanPrototype, "valueOf", 0, boolean_value);
@@ -169,47 +169,27 @@ static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
   tag(bigintPrototype, tagKey, "BigInt");
 }
 
-/* A well-known symbol as a fixed property of the Symbol function. The
- * engine needs each key spelled at its binding. */
-#define WELL_KNOWN(name)                                                               \
-  if (zxv_same(zxv_call2(ownProperty, symbolFunction, zx(name)), zx_undefined())) {    \
-    zxv_define_property(symbolFunction, zx(name),                                      \
-                        zx_props("value", zxv_call1(wellKnown, zx(name))));            \
-  }
-
-/* Called once per realm with the Symbol function, the engine's own-property lookup, its
- * well-known symbols by name, and Symbol.for and Symbol.keyFor. The compiler
- * reads these directly where it can name them; this defines them for code
- * that reads the Symbol function as a value. */
-static void installSymbolStatics(Value symbolFunction, Value ownProperty,
-                                 Value wellKnown, Value symbolFor, Value keyFor) {
-  if (!new_realm(&symbols, symbolFunction)) {
+/* The well-known symbols, Symbol.for and Symbol.keyFor, for code that reads the Symbol
+ * function as a value. Code that names one gets it directly. Runs once per realm. */
+static void installSymbolStatics(void) {
+  static const char *const names[] = {
+      "asyncDispose", "asyncIterator", "dispose",  "hasInstance", "isConcatSpreadable",
+      "iterator",     "match",         "matchAll", "metadata",    "replace",
+      "search",       "species",       "split",    "toPrimitive", "toStringTag",
+      "unscopables"};
+  Value symbol = ENGINE_SYMBOL;
+  if (!new_realm(&symbols, symbol)) {
     return;
   }
-  WELL_KNOWN("asyncDispose");
-  WELL_KNOWN("asyncIterator");
-  WELL_KNOWN("dispose");
-  WELL_KNOWN("hasInstance");
-  WELL_KNOWN("isConcatSpreadable");
-  WELL_KNOWN("iterator");
-  WELL_KNOWN("match");
-  WELL_KNOWN("matchAll");
-  WELL_KNOWN("metadata");
-  WELL_KNOWN("replace");
-  WELL_KNOWN("search");
-  WELL_KNOWN("species");
-  WELL_KNOWN("split");
-  WELL_KNOWN("toPrimitive");
-  WELL_KNOWN("toStringTag");
-  WELL_KNOWN("unscopables");
-  if (zxv_same(zxv_call2(ownProperty, symbolFunction, zx("for")), zx_undefined())) {
-    zxv_define_property(symbolFunction, zx("for"),
-                        zx_props("value", symbolFor, "writable", 1, "configurable", 1));
+  for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+    Value name = zx(names[i]);
+    if (missing(symbol, name)) {
+      zxv_define_property(symbol, name,
+                          zx_props("value", zxv_call1(ENGINE_WELL_KNOWN_SYMBOL, name)));
+    }
   }
-  if (zxv_same(zxv_call2(ownProperty, symbolFunction, zx("keyFor")), zx_undefined())) {
-    zxv_define_property(symbolFunction, zx("keyFor"),
-                        zx_props("value", keyFor, "writable", 1, "configurable", 1));
-  }
+  define(symbol, zx("for"), ENGINE_SYMBOL_FOR);
+  define(symbol, zx("keyFor"), ENGINE_SYMBOL_KEY_FOR);
 }
 
 static void zx_module_init(void) {

@@ -450,17 +450,13 @@ static Value getProxy(void) {
   return proxy_constructor;
 }
 
-/* The frontend supplies the engine operations in the order of engine.h,
- * the delegating-object constructor and state reader, and the realm's
- * Symbol.toPrimitive. */
-static void installProxy(Value operations, Value exoticNew, Value exoticState,
-                         Value primitiveKey) {
+static void installProxy(void) {
   if (installed) {
     return;
   }
-  engine_install(operations, primitiveKey);
-  exotic_new = exoticNew;
-  exotic_state = exoticState;
+  engine_install();
+  exotic_new = ENGINE_EXOTIC_NEW;
+  exotic_state = ENGINE_EXOTIC_STATE;
   proxy_tag = zx_object();
   Value none = zx_undefined();
   proxy_methods = zx_list(
@@ -480,8 +476,8 @@ static void installProxy(Value operations, Value exoticNew, Value exoticState,
   zxv_define_property(record, zx("name"),
                       zx_props("value", "Proxy", "configurable", 1));
   define_method(record, "revocable", 2, method);
-  proxy_constructor = constructor_new(exotic_new, record, zx_undefined(),
-                                      constructor_call, constructor_construct);
+  proxy_constructor =
+      constructor_new(record, zx_undefined(), constructor_call, constructor_construct);
   installed = 1;
 }
 

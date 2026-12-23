@@ -3,11 +3,7 @@
  * is converted as ECMAScript's ToNumber requires, and goes back to METHOD. */
 #include <zx.h>
 
-static Value number_function;
-
-static void installNumber(Value numberFunction) {
-  number_function = numberFunction;
-}
+#include "builtins.h"
 
 static Value numberOperand(Value receiver, Value args, Value method) {
   Value value = zx_get(args, 0);
@@ -16,10 +12,9 @@ static Value numberOperand(Value receiver, Value args, Value method) {
       zx_equal(zxv_userdata_class(value), "BigInt")) {
     zxv_throw(zxv_type_error(zx("Cannot convert a BigInt to a number")));
   }
-  return zxv_call_this(method, receiver, zx_list(zxv_call1(number_function, value)));
+  return zxv_call_this(method, receiver, zx_list(zxv_call1(ENGINE_NUMBER, value)));
 }
 
 static void zx_module_init(void) {
-  zxv_export("installNumber", zxv_callback(installNumber));
   zxv_export("numberOperand", zxv_callback(numberOperand));
 }

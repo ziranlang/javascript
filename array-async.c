@@ -214,20 +214,18 @@ static Value getFromAsync(void) {
   return function;
 }
 
-/* The frontend gives the Array constructor, the promise module's adopt and the
- * well-known symbols. */
-static Value installFromAsync(Value array, Value waits, Value iterator,
-                              Value async_iterator, Value primitive) {
+/* WAITS is the promise module's rule for what `await` gets. */
+static Value installFromAsync(Value waits) {
   if (installed) {
     return function;
   }
   installed = 1;
   adopt = waits;
-  iterator_key = iterator;
-  async_iterator_key = async_iterator;
-  primitive_key = primitive;
+  iterator_key = WELL_KNOWN("iterator");
+  async_iterator_key = WELL_KNOWN("asyncIterator");
+  primitive_key = WELL_KNOWN("toPrimitive");
   function = zxv_bind_receiver(from_async, zx_undefined(), zx("fromAsync"), zx(1));
-  define_method(array, "fromAsync", 1, function);
+  define_method(zx_get(SHARED("Array"), "constructor"), "fromAsync", 1, function);
   return function;
 }
 

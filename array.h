@@ -6,22 +6,6 @@
 
 #define LAST_INDEX 9007199254740991.0
 
-/* The order in which an importing frontend supplies the operations. */
-enum {
-  HAS,
-  DEFINE,
-  DELETE,
-  CONSTRUCT,
-  IS_CONSTRUCTOR,
-  IS_ARRAY,
-  TO_OBJECT,
-  NUMERIC,
-  SPECIES,
-  SPREADABLE
-};
-
-static Value operations;
-
 static int missing(Value value) {
   return zxv_value_type(value) == ZXV_UNDEFINED;
 }
@@ -31,8 +15,7 @@ static Value to_list(Value receiver) {
   if (type == ZXV_UNDEFINED || type == ZXV_NULL) {
     type_error("an array method was called on null or undefined");
   }
-  return object(receiver) ? receiver
-                          : zxv_call1(zx_get(operations, TO_OBJECT), receiver);
+  return object(receiver) ? receiver : zxv_call1(ENGINE_OBJECT, receiver);
 }
 
 static double integer(Value value) {
@@ -55,26 +38,25 @@ static double position(Value value, double length, double otherwise) {
 }
 
 static int has(Value list, double index) {
-  return zx_truth(zxv_call2(zx_get(operations, HAS), list, zx_text(index)));
+  return zx_truth(zxv_call2(ENGINE_HAS, list, zx_text(index)));
 }
 
 /* The class that makes the results of LIST's methods, undefined for the plain one. */
 static Value species_class(Value class) {
   if (object(class)) {
-    class = zxv_get(class, zx_get(operations, SPECIES));
+    class = zxv_get(class, WELL_KNOWN("species"));
     if (zxv_value_type(class) == ZXV_NULL) {
       class = zx_undefined();
     }
   }
-  if (!missing(class) &&
-      !zx_truth(zxv_call1(zx_get(operations, IS_CONSTRUCTOR), class))) {
+  if (!missing(class) && !zx_truth(zxv_call1(ENGINE_IS_CONSTRUCTOR, class))) {
     type_error("the species of a list is not a constructor");
   }
   return class;
 }
 
 static Value construct(Value class, Value args) {
-  return zxv_call3(zx_get(operations, CONSTRUCT), class, args, class);
+  return zxv_call3(ENGINE_CONSTRUCT, class, args, class);
 }
 
 static Value callback(Value args) {

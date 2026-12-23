@@ -280,9 +280,9 @@ static Value invert(Value value) {
                                 : signed_word(~word(value));
 }
 
-static void installOperators(Value primitiveKey, Value bigint) {
-  primitive_key = primitiveKey;
-  to_bigint = bigint;
+static void installOperators(void) {
+  primitive_key = WELL_KNOWN("toPrimitive");
+  to_bigint = ENGINE_BIGINT;
 }
 
 static void zx_module_init(void) {

@@ -121,7 +121,7 @@ static const DateMethod methods[] = {PART("FullYear", YEAR, 3),
 #undef PART
 
 static int installed;
-/* The key only this module holds, and the operations the frontend supplies. */
+/* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, date_name, local_time, make_instant;
 static Value date_prototype, date_constructor;
 
@@ -487,20 +487,16 @@ static Value getDate(void) {
   return date_constructor;
 }
 
-/* The frontend supplies the engine operations in the order of engine.h, the
- * delegating-object constructor, the hidden object state, local time and
- * Symbol.toPrimitive. */
-static void installDate(Value operations, Value exoticNew, Value stateSet,
-                        Value stateGet, Value localTime, Value primitiveKey) {
+static void installDate(void) {
   if (installed) {
     return;
   }
-  engine_install(operations, primitiveKey);
+  engine_install();
   state_key = zx_object();
   date_name = zx("Date");
-  state_set = stateSet;
-  state_get = stateGet;
-  local_time = localTime;
+  state_set = ENGINE_STATE_SET;
+  state_get = ENGINE_STATE_GET;
+  local_time = ENGINE_LOCAL_TIME;
   static const char *const parts[] = {"year",   "month",  "day",    "hour",
                                       "minute", "second", "offset", "zone"};
   for (int i = 0; i < LOCAL_PARTS; i++) {
@@ -517,7 +513,7 @@ static void installDate(Value operations, Value exoticNew, Value stateSet,
                 zx_get(date_prototype, "toUTCString"));
   Value convert = zxv_bind_receiver(date_primitive, zx_undefined(),
                                     zx("[Symbol.toPrimitive]"), zx(1));
-  zxv_define_property(date_prototype, primitiveKey,
+  zxv_define_property(date_prototype, primitive_key,
                       zx_props("value", convert, "configurable", 1));
   Value record = zx_object(), none = zx_undefined();
   Value now = zxv_bind_method(date_now, none);
@@ -528,8 +524,7 @@ static void installDate(Value operations, Value exoticNew, Value stateSet,
   define_method(record, "now", 0, now);
   define_method(record, "parse", 1, zxv_bind_method(date_parse, none));
   define_method(record, "UTC", 7, zxv_bind_method(date_utc, none));
-  date_constructor =
-      constructor_new(exoticNew, record, none, date_call, date_construct);
+  date_constructor = constructor_new(record, none, date_call, date_construct);
   zxv_define_property(
       date_prototype, zx("constructor"),
       zx_props("value", date_constructor, "writable", 1, "configurable", 1));

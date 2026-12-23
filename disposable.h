@@ -114,16 +114,13 @@ static Value run_entry(Value entry, Value unused) {
   define_method(stack_prototype, (name), (length),                                     \
                 zxv_bind_receiver(function, zx_undefined(), zx(name), zx(length)))
 
-/* The frontend gives the engine's function wrapper, an empty weak map, two error
- * constructors and the well-known symbols. */
-static Value make_stack(const char *name, Value wrap, Value map, Value reference,
-                        Value suppressed, Value tag) {
-  stacks = map;
-  stacks_get = zx_get(map, "get");
-  stacks_set = zx_get(map, "set");
-  reference_error = reference;
-  suppressed_error = suppressed;
-  Value constructor = zx_call(wrap, zxv_callback(construct_stack), 3, 0, 0);
+static Value make_stack(const char *name) {
+  stacks = NEW_WEAK_MAP();
+  stacks_get = zx_get(stacks, "get");
+  stacks_set = zx_get(stacks, "set");
+  reference_error = ENGINE_REFERENCE_ERROR;
+  suppressed_error = ENGINE_SUPPRESSED_ERROR;
+  Value constructor = zx_call(ENGINE_WRAP, zxv_callback(construct_stack), 3, 0, 0);
   stack_prototype = zx_get(constructor, "prototype");
   zxv_define_property(constructor, zx("prototype"),
                       zx_props("value", stack_prototype, "writable", 0));
@@ -137,6 +134,7 @@ static Value make_stack(const char *name, Value wrap, Value map, Value reference
                                zxv_bind_receiver(disposed_getter, zx_undefined(),
                                                  zx("get disposed"), zx(0)),
                                "configurable", 1));
-  zxv_define_property(stack_prototype, tag, zx_props("value", name, "configurable", 1));
+  zxv_define_property(stack_prototype, WELL_KNOWN("toStringTag"),
+                      zx_props("value", name, "configurable", 1));
   return constructor;
 }

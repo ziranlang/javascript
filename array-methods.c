@@ -3,13 +3,9 @@
  * Symbol.species, and positions that still have to become numbers. */
 #include "array.h"
 
-static void installArray(Value table) {
-  operations = table;
-}
-
 /* An own element, even where the prototype has a setter for its index. */
 static void create(Value list, double index, Value value) {
-  if (!zx_truth(zxv_call3(zx_get(operations, DEFINE), list, zx_text(index),
+  if (!zx_truth(zxv_call3(ENGINE_DEFINE, list, zx_text(index),
                           zx_props("value", value, "writable", 1, "enumerable", 1,
                                    "configurable", 1)))) {
     type_error("an array element cannot be added");
@@ -17,7 +13,7 @@ static void create(Value list, double index, Value value) {
 }
 
 static void drop(Value list, double index) {
-  if (!zx_truth(zxv_call2(zx_get(operations, DELETE), list, zx_text(index)))) {
+  if (!zx_truth(zxv_call2(ENGINE_DELETE, list, zx_text(index)))) {
     type_error("an array element cannot be deleted");
   }
 }
@@ -41,7 +37,7 @@ static Value new_list(double length) {
 
 /* The result belongs to the class of the source, or to its species. */
 static Value species(Value list, double length) {
-  Value class = zx_truth(zxv_call1(zx_get(operations, IS_ARRAY), list))
+  Value class = zx_truth(zxv_call1(ENGINE_IS_ARRAY, list))
                     ? species_class(zx_get(list, "constructor"))
                     : zx_undefined();
   return missing(class) ? new_list(length) : construct(class, zx_list(length));
@@ -132,7 +128,7 @@ static double flatten(Value out, double count, Value list, double length, double
     if (!missing(body)) {
       item = zxv_call_receiver(body, self, zx_list(item, at, list));
     }
-    if (depth > 0 && zx_truth(zxv_call1(zx_get(operations, IS_ARRAY), item))) {
+    if (depth > 0 && zx_truth(zxv_call1(ENGINE_IS_ARRAY, item))) {
       count =
           flatten(out, count, item, length_of(item), depth - 1, zx_undefined(), self);
     } else {
@@ -171,9 +167,8 @@ static Value concat(Value receiver, Value args, Value method) {
     }
     int spread = 0;
     if (object(item)) {
-      Value flag = zxv_get(item, zx_get(operations, SPREADABLE));
-      spread = zx_truth(missing(flag) ? zxv_call1(zx_get(operations, IS_ARRAY), item)
-                                      : flag);
+      Value flag = zxv_get(item, WELL_KNOWN("isConcatSpreadable"));
+      spread = zx_truth(missing(flag) ? zxv_call1(ENGINE_IS_ARRAY, item) : flag);
     }
     double length = spread ? length_of(item) : 1;
     check_length(count + length);
@@ -495,7 +490,6 @@ static Value toLocaleString(Value receiver, Value args, Value method) {
 #define EXPORT(name) zxv_export(#name, zxv_callback(name))
 
 static void zx_module_init(void) {
-  EXPORT(installArray);
   EXPORT(at);
   EXPORT(slice);
   EXPORT(includes);

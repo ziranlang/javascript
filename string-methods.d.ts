@@ -14,5 +14,3 @@ export declare function partOperand(...args: any[]): any;
 export declare function textOperand(...args: any[]): any;
 
 export declare function numberOperands(...args: any[]): any;
-
-export declare function installText(...args: any[]): unknown;

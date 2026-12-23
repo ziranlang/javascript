@@ -706,26 +706,24 @@ static Value inherits(Value parent, const char *tag) {
   return child;
 }
 
-/* The frontend gives the prototype of all iterators, the engine's function wrapper
- * and own-property lookup, an empty weak map and the well-known symbols. */
-static Value installIterator(Value shared, Value wrap, Value own, Value map,
-                             Value symbols) {
+static Value installIterator(void) {
+  Value shared = SHARED("Iterator");
   int realm = new_realm(&realms, shared);
   if (!realm) {
     return of_realm(CONSTRUCTOR);
   }
   if (realm == 1) {
     parts = zx_array();
-    own_property = own;
-    helpers = map;
-    helpers_get = zx_get(map, "get");
-    helpers_set = zx_get(map, "set");
-    iteration_install(zx_get(symbols, 0));
-    tag_key = zx_get(symbols, 1);
-    primitive_key = zx_get(symbols, 2);
+    own_property = ENGINE_OWN;
+    helpers = NEW_WEAK_MAP();
+    helpers_get = zx_get(helpers, "get");
+    helpers_set = zx_get(helpers, "set");
+    iteration_install();
+    tag_key = WELL_KNOWN("toStringTag");
+    primitive_key = WELL_KNOWN("toPrimitive");
   }
   Value prototype = shared,
-        constructor = zx_call(wrap, zxv_callback(construct), 3, 0, 0);
+        constructor = zx_call(ENGINE_WRAP, zxv_callback(construct), 3, 0, 0);
   zxv_define_property(
       constructor, zx("prototype"),
       zx_props("value", prototype, "writable", 0, "enumerable", 0, "configurable", 0));
@@ -740,7 +738,7 @@ static Value installIterator(Value shared, Value wrap, Value own, Value map,
     add(prototype, method_names[id], length,
         zxv_bind_receiver(method, zx(id), zx(method_names[id]), zx(length)));
   }
-  zxv_define_property(prototype, zx_get(symbols, 3),
+  zxv_define_property(prototype, WELL_KNOWN("dispose"),
                       zx_props("value",
                                BIND(dispose, zx_undefined(), "[Symbol.dispose]", 0),
                                "writable", 1, "configurable", 1));

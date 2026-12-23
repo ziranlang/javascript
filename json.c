@@ -707,23 +707,21 @@ static Value stringify(Value unused, Value args) {
   return stringify_each(args);
 }
 
-static void installJSON(Value primitiveKey, Value tag, Value syntaxError, Value freeze,
-                        Value numberValue, Value stringValue, Value booleanValue,
-                        Value bigintValue, Value rawRegistry) {
+static void installJSON(void) {
   if (installed) {
     return;
   }
-  primitive_key = primitiveKey;
-  syntax_error = syntaxError;
-  freeze_object = freeze;
-  number_value = numberValue;
-  string_value = stringValue;
-  boolean_value = booleanValue;
-  bigint_value = bigintValue;
-  raw_values = rawRegistry;
+  primitive_key = WELL_KNOWN("toPrimitive");
+  syntax_error = ENGINE_SYNTAX_ERROR;
+  freeze_object = ENGINE_FREEZE;
+  number_value = zx_get(SHARED("Number"), "valueOf");
+  string_value = zx_get(SHARED("String"), "valueOf");
+  boolean_value = zx_get(SHARED("Boolean"), "valueOf");
+  bigint_value = zx_get(SHARED("BigInt"), "valueOf");
+  raw_values = NEW_WEAK_MAP();
   raw_get = zx_get(raw_values, "get");
   raw_set = zx_get(raw_values, "set");
-  zxv_define_property(namespace_value, tag,
+  zxv_define_property(namespace_value, WELL_KNOWN("toStringTag"),
                       zx_props("value", "JSON", "configurable", 1));
   define_method(namespace_value, "parse", 2, zxv_bind_method(parse, zx_undefined()));
   define_method(namespace_value, "stringify", 3,

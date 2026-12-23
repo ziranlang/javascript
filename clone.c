@@ -29,7 +29,7 @@ static const char *const view_names[] = {
 enum { VIEWS = sizeof view_names / sizeof *view_names };
 
 static int installed;
-static Value descriptor_of, prototype_of, is_error, state_name, box, host_clone;
+static Value descriptor_of, is_error, state_name, box, host_clone;
 static Value error_constructors[ERRORS], view_prototypes[VIEWS],
     view_constructors[VIEWS];
 static Value primitive_key, clone_error_prototype, object_prototype, iterator_prototype;
@@ -498,7 +498,7 @@ static Value illegal_constructor(Value unused, Value args) {
 }
 
 static Value prototype(const char *name) {
-  return zxv_call1(prototype_of, zx(name));
+  return SHARED(name);
 }
 
 static Value getter(Value holder, const char *name) {
@@ -508,19 +508,17 @@ static Value getter(Value holder, const char *name) {
 
 static Value clone_function;
 
-static void installClone(Value descriptorOf, Value primitiveKey, Value iteratorKey,
-                         Value prototypeOf, Value isError, Value stateName,
-                         Value objectFunction, Value hostClone) {
+/* HOST_CLONE copies the values that belong to a page, or is undefined. */
+static void installClone(Value hostClone) {
   if (installed) {
     return;
   }
-  descriptor_of = descriptorOf;
-  primitive_key = primitiveKey;
-  iteration_install(iteratorKey);
-  prototype_of = prototypeOf;
-  is_error = isError;
-  state_name = stateName;
-  box = objectFunction;
+  descriptor_of = ENGINE_OWN;
+  primitive_key = WELL_KNOWN("toPrimitive");
+  iteration_install();
+  is_error = ENGINE_IS_ERROR;
+  state_name = ENGINE_STATE_NAME;
+  box = ENGINE_OBJECT;
   host_clone = hostClone;
   for (int i = 0; i < ERRORS; i++) {
     error_constructors[i] = zx_get(prototype(error_names[i]), "constructor");

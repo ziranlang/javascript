@@ -36,7 +36,7 @@ enum { PATTERN, SHAPE, SOURCE, EXTRAS };
 enum { GROUPS, PARENTS, NAMES, ENGINE_GROUPS };
 
 static int installed;
-static Value state_key, class_name, last_index_key, last_index, field, symbol_of;
+static Value state_key, class_name, last_index_key, last_index, field;
 static Value regexp_prototype;
 /* Set by the optional parts. */
 static Value builtin_exec, regexp_constructor, species_key, make_state, set_prototype;
@@ -467,7 +467,7 @@ static int is_regexp(Value value) {
   if (!object(value)) {
     return 0;
   }
-  Value match = zxv_get(value, zxv_call1(symbol_of, zx("match")));
+  Value match = zxv_get(value, WELL_KNOWN("match"));
   return zxv_same(match, zx_undefined())
              ? !zxv_same(regexp_state(value), zx_undefined())
              : zx_truth(match);
@@ -558,7 +558,7 @@ static Value operand_method(Value operand, const char *name) {
   if (!object(operand)) {
     return zx_undefined();
   }
-  Value method = zxv_get(operand, zxv_call1(symbol_of, zx(name)));
+  Value method = zxv_get(operand, WELL_KNOWN(name));
   if (nothing(method)) {
     return zx_undefined();
   }
@@ -598,7 +598,7 @@ static Value search_with(Value text, Value operand, const char *name, int mode) 
   Value source = zxv_same(operand, zx_undefined()) ? zx("") : to_text(operand);
   Value pattern =
       regexp_with(zxv_call2(make_state, source, zx(mode)), regexp_prototype);
-  method = zxv_get(pattern, zxv_call1(symbol_of, zx(name)));
+  method = zxv_get(pattern, WELL_KNOWN(name));
   return zxv_call_this(method, pattern, zx_list(text));
 }
 
@@ -696,12 +696,11 @@ static void define_getter(Value target, Value key, Value getter) {
   zxv_define_property(target, key, zx_props("get", getter, "configurable", 1));
 }
 
-static void installRegExp(Value symbolOf) {
+static void installRegExp(void) {
   if (installed) {
     return;
   }
   installed = 1;
-  symbol_of = symbolOf;
   state_key = zx_object();
   class_name = zx("RegExp");
   last_index_key = zx("lastIndex");
@@ -763,30 +762,26 @@ static void installHostFlags(void) {
   }
 }
 
-static Value symbol_key(const char *name) {
-  return zxv_call1(symbol_of, zx(name));
-}
-
 static void installMatch(void) {
   if (first_time(HAS_MATCH)) {
-    define_value(symbol_key("match"),
+    define_value(WELL_KNOWN("match"),
                  zxv_bind_receiver(regexp_match, none(), zx("[Symbol.match]"), zx(1)));
   }
 }
 
-static void installMatchAll(Value iterator) {
+static void installMatchAll(void) {
   if (first_time(HAS_MATCH_ALL)) {
     define_value(
-        symbol_key("matchAll"),
+        WELL_KNOWN("matchAll"),
         zxv_bind_receiver(regexp_match_all, none(), zx("[Symbol.matchAll]"), zx(1)));
     iterator_key = zx_object();
     iterator_prototype = zx_object();
-    zxv_call2(set_prototype, iterator_prototype, iterator);
+    zxv_call2(set_prototype, iterator_prototype, SHARED("Iterator"));
     zxv_define_property(iterator_prototype, zx("next"),
                         zx_props("value",
                                  zxv_bind_receiver(rx_next, none(), zx("next"), zx(0)),
                                  "writable", 1, "configurable", 1));
-    zxv_define_property(iterator_prototype, symbol_key("toStringTag"),
+    zxv_define_property(iterator_prototype, WELL_KNOWN("toStringTag"),
                         zx_props("value", "RegExp String Iterator", "configurable", 1));
   }
 }
@@ -794,41 +789,40 @@ static void installMatchAll(Value iterator) {
 static void installReplace(void) {
   if (first_time(HAS_REPLACE)) {
     define_value(
-        symbol_key("replace"),
+        WELL_KNOWN("replace"),
         zxv_bind_receiver(regexp_replace, none(), zx("[Symbol.replace]"), zx(2)));
   }
 }
 
 static void installSearch(void) {
   if (first_time(HAS_SEARCH)) {
-    define_value(symbol_key("search"), zxv_bind_receiver(regexp_search, none(),
+    define_value(WELL_KNOWN("search"), zxv_bind_receiver(regexp_search, none(),
                                                          zx("[Symbol.search]"), zx(1)));
   }
 }
 
 static void installSplit(void) {
   if (first_time(HAS_SPLIT)) {
-    define_value(symbol_key("split"),
+    define_value(WELL_KNOWN("split"),
                  zxv_bind_receiver(regexp_split, none(), zx("[Symbol.split]"), zx(2)));
   }
 }
 
 /* Objects without a prototype, for named groups. */
-static void installGroups(Value setPrototype) {
-  set_prototype = setPrototype;
+static void installGroups(void) {
+  set_prototype = ENGINE_SET_PROTOTYPE;
 }
 
-static void installTranslator(Value syntaxError) {
-  syntax_error = syntaxError;
+static void installTranslator(void) {
+  syntax_error = ENGINE_SYNTAX_ERROR;
   make_state = zxv_callback(new_state);
 }
 
-/* The engine operations are in the order of engine.h. */
-static void installConstructor(Value operations, Value exoticNew) {
+static void installConstructor(void) {
   if (!first_time(HAS_CONSTRUCTOR)) {
     return;
   }
-  engine_install(operations, symbol_key("toPrimitive"));
+  engine_install();
   Value record = zx_object(), escape = zxv_bind_method(regexp_escape, none());
   zxv_call2(engine_set_prototype, record, zxv_call1(engine_prototype, escape));
   zxv_define_property(record, zx("length"), zx_props("value", 2, "configurable", 1));
@@ -836,12 +830,11 @@ static void installConstructor(Value operations, Value exoticNew) {
                       zx_props("value", class_name, "configurable", 1));
   zxv_define_property(record, zx("prototype"), zx_props("value", regexp_prototype));
   define_method(record, "escape", 1, escape);
-  species_key = symbol_key("species");
+  species_key = WELL_KNOWN("species");
   define_getter(
       record, species_key,
       zxv_bind_receiver(return_receiver, none(), zx("get [Symbol.species]"), zx(0)));
-  regexp_constructor =
-      constructor_new(exoticNew, record, none(), regexp_call, regexp_construct);
+  regexp_constructor = constructor_new(record, none(), regexp_call, regexp_construct);
   define_value(zx("constructor"), regexp_constructor);
 }
 

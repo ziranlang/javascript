@@ -135,19 +135,15 @@ static Value dispose_iterator(Value unused, Value args) {
   return result;
 }
 
-/* ADOPT is the promise module's rule for what `await` gets, and ITERATOR the
- * prototype of all async iterators. */
-static Value installAsyncDisposable(Value wrap, Value map, Value reference,
-                                    Value suppressed, Value tag, Value dispose,
-                                    Value async_dispose, Value waits, Value iterator) {
+/* WAITS is the promise module's rule for what `await` gets. */
+static Value installAsyncDisposable(Value waits) {
   if (!missing(constructor)) {
     return constructor;
   }
   adopt = waits;
-  dispose_key = dispose;
-  async_dispose_key = async_dispose;
-  constructor =
-      make_stack("AsyncDisposableStack", wrap, map, reference, suppressed, tag);
+  dispose_key = WELL_KNOWN("dispose");
+  async_dispose_key = WELL_KNOWN("asyncDispose");
+  constructor = make_stack("AsyncDisposableStack");
   METHOD("use", 1, use_method);
   METHOD("disposeAsync", 0, dispose_method);
   zxv_define_property(stack_prototype, async_dispose_key,
@@ -155,7 +151,7 @@ static Value installAsyncDisposable(Value wrap, Value map, Value reference,
                                "writable", 1, "configurable", 1));
   Value close = zxv_bind_receiver(dispose_iterator, zx_undefined(),
                                   zx("[Symbol.asyncDispose]"), zx(0));
-  zxv_define_property(iterator, async_dispose_key,
+  zxv_define_property(SHARED("AsyncIterator"), async_dispose_key,
                       zx_props("value", close, "writable", 1, "configurable", 1));
   return constructor;
 }

@@ -69,5 +69,3 @@ export declare function includes(...args: any[]): any;
 export declare function slice(...args: any[]): any;
 
 export declare function at(...args: any[]): any;
-
-export declare function installArray(...args: any[]): unknown;

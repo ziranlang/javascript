@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The modules get the runner's functions and symbols themselves; the installers take no operands.
 - `JSON.stringify` takes 3 KB of the C memory stack instead of 38, so a `toJSON` that writes JSON itself nests over 300 deep, and 19 in async functions.
 - Small programs carry less of `parents`: an image has only the parts that its code names, and each realm gets its own shared objects.
 - Iterators have the tag `Iterator` in every program, and what another realm's `Function` makes belongs to that realm.

@@ -42,7 +42,7 @@ static const char *const class_names[] = {"Intl.Collator",
                                           "Intl.Segments",
                                           "Segmenter String Iterator"};
 
-/* The key only this module holds, and the operations the frontend supplies. */
+/* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, intl_object, prototypes, iterator_key;
 
 static Value argument(Value call, int i) {
@@ -787,7 +787,7 @@ static void class_members(Value proto, int kind) {
   }
 }
 
-static Value new_class(Value exoticNew, Value proto, int kind) {
+static Value new_class(Value proto, int kind) {
   Value record = zx_object(), none = zx_undefined();
   const char *name = class_names[kind] + strlen("Intl.");
   zxv_call2(engine_set_prototype, record,
@@ -803,7 +803,7 @@ static Value new_class(Value exoticNew, Value proto, int kind) {
   if (kind != I_LOCALE) {
     METHOD(record, "supportedLocalesOf", 1, supported_locales, 0);
   }
-  return constructor_new(exoticNew, record, zx(kind), class_call, class_construct);
+  return constructor_new(record, zx(kind), class_call, class_construct);
 }
 
 static void property(Value target, const char *name, Value value) {
@@ -815,9 +815,7 @@ static Value getIntl(void) {
   return intl_object;
 }
 
-static void installIntl(Value operations, Value exoticNew, Value stateSet,
-                        Value stateGet, Value symbols, Value primitiveKey,
-                        Value tagKey) {
+static void installIntl(void) {
   if (!absent(intl_object)) {
     return;
   }
@@ -825,12 +823,12 @@ static void installIntl(Value operations, Value exoticNew, Value stateSet,
   if (!absent(intl_object)) {
     return;
   }
-  engine_install(operations, primitiveKey);
-  Value iterator = zxv_call1(symbols, zx("iterator"));
+  engine_install();
+  Value iterator = WELL_KNOWN("iterator"), tagKey = WELL_KNOWN("toStringTag");
   iterator_key = iterator;
   state_key = zx_object();
-  state_set = stateSet;
-  state_get = stateGet;
+  state_set = ENGINE_STATE_SET;
+  state_get = ENGINE_STATE_GET;
   prototypes = zx_array();
   Value object = zx_object();
   tag_object(object, tagKey, "Intl");
@@ -842,7 +840,7 @@ static void installIntl(Value operations, Value exoticNew, Value stateSet,
     if (kind < I_CLASSES) {
       tag_object(proto, tagKey, class_names[kind]);
       class_members(proto, kind);
-      Value constructor = new_class(exoticNew, proto, kind);
+      Value constructor = new_class(proto, kind);
       property(proto, "constructor", constructor);
       property(object, class_names[kind] + strlen("Intl."), constructor);
       continue;

@@ -1,23 +1,5 @@
-/* The engine's strict object operations, in the table order an importing
- * frontend supplies, and the ECMAScript conversions shared by the object
- * model adapters. Include common.h and number.h first. */
-enum {
-  ENGINE_GET,
-  ENGINE_SET,
-  ENGINE_HAS,
-  ENGINE_OWN,
-  ENGINE_KEYS,
-  ENGINE_DEFINE,
-  ENGINE_DELETE,
-  ENGINE_PROTOTYPE,
-  ENGINE_SET_PROTOTYPE,
-  ENGINE_EXTENSIBLE,
-  ENGINE_PREVENT,
-  ENGINE_CALL,
-  ENGINE_CONSTRUCT,
-  ENGINE_IS_CONSTRUCTOR,
-  ENGINE_COUNT
-};
+/* The engine's strict object operations, and the ECMAScript conversions shared by the
+ * object model adapters. Include common.h, builtins.h and number.h first. */
 
 /* CreateListFromArrayLike reads every index through [[Get]]. Bound the
  * argument list for sparse and synthetic lengths before any index read. */
@@ -28,25 +10,22 @@ static Value engine_get, engine_set, engine_has, engine_own, engine_keys, engine
     engine_delete, engine_prototype, engine_set_prototype, engine_extensible,
     engine_prevent, engine_call, engine_construct, engine_is_constructor;
 
-static void engine_install(Value operations, Value primitiveKey) {
-  if (zx_length(operations) != ENGINE_COUNT) {
-    type_error("the engine operation table is incomplete");
-  }
-  engine_get = zx_get(operations, ENGINE_GET);
-  engine_set = zx_get(operations, ENGINE_SET);
-  engine_has = zx_get(operations, ENGINE_HAS);
-  engine_own = zx_get(operations, ENGINE_OWN);
-  engine_keys = zx_get(operations, ENGINE_KEYS);
-  engine_define = zx_get(operations, ENGINE_DEFINE);
-  engine_delete = zx_get(operations, ENGINE_DELETE);
-  engine_prototype = zx_get(operations, ENGINE_PROTOTYPE);
-  engine_set_prototype = zx_get(operations, ENGINE_SET_PROTOTYPE);
-  engine_extensible = zx_get(operations, ENGINE_EXTENSIBLE);
-  engine_prevent = zx_get(operations, ENGINE_PREVENT);
-  engine_call = zx_get(operations, ENGINE_CALL);
-  engine_construct = zx_get(operations, ENGINE_CONSTRUCT);
-  engine_is_constructor = zx_get(operations, ENGINE_IS_CONSTRUCTOR);
-  primitive_key = primitiveKey;
+static void engine_install(void) {
+  engine_get = ENGINE_GET;
+  engine_set = ENGINE_SET;
+  engine_has = ENGINE_HAS;
+  engine_own = ENGINE_OWN;
+  engine_keys = ENGINE_KEYS;
+  engine_define = ENGINE_DEFINE;
+  engine_delete = ENGINE_DELETE;
+  engine_prototype = ENGINE_PROTOTYPE;
+  engine_set_prototype = ENGINE_SET_PROTOTYPE;
+  engine_extensible = ENGINE_EXTENSIBLE;
+  engine_prevent = ENGINE_PREVENT;
+  engine_call = ENGINE_CALL;
+  engine_construct = ENGINE_CONSTRUCT;
+  engine_is_constructor = ENGINE_IS_CONSTRUCTOR;
+  primitive_key = WELL_KNOWN("toPrimitive");
 }
 
 static int constructor(Value value) {

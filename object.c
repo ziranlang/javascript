@@ -133,18 +133,18 @@ static Value from_entries(Value iterator_key, Value args) {
   }
 }
 
-static void installObject(Value target, Value descriptor, Value iteratorKey,
-                          Value primitiveKey) {
+static void installObject(void) {
   if (installed) {
     return;
   }
-  primitive_key = primitiveKey;
-  object_constructor = target;
-  object_descriptor = descriptor;
-  define_method(target, "fromEntries", 1, zxv_bind_method(from_entries, iteratorKey));
+  Value target = object_constructor = ENGINE_OBJECT;
+  Value descriptor = object_descriptor = ENGINE_OWN;
+  primitive_key = WELL_KNOWN("toPrimitive");
+  define_method(target, "fromEntries", 1,
+                zxv_bind_method(from_entries, WELL_KNOWN("iterator")));
   define_method(target, "is", 2, zxv_bind_method(same_value, zx_undefined()));
   define_method(target, "hasOwn", 2, zxv_bind_method(has_own, descriptor));
-  Value prototype = zx_get(target, "prototype");
+  Value prototype = SHARED("Object");
   const char *names[] = {"__defineGetter__", "__defineSetter__", "__lookupGetter__",
                          "__lookupSetter__"};
   for (int i = 0; i < 4; i++) {

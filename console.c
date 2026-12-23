@@ -409,12 +409,11 @@ static Value getConsole(void) {
   return console_object;
 }
 
-static void installConsole(Value describe, Value integer, Value floating,
-                           Value primitiveKey) {
-  descriptor = describe;
-  parse_integer = integer;
-  parse_float = floating;
-  primitive = primitiveKey;
+static void installConsole(void) {
+  descriptor = ENGINE_OWN;
+  parse_integer = ENGINE_PARSE_INT;
+  parse_float = ENGINE_PARSE_FLOAT;
+  primitive = WELL_KNOWN("toPrimitive");
 }
 
 /* A later module must not undo a replacement or deletion by user code. */

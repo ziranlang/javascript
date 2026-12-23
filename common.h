@@ -1,4 +1,6 @@
 /* Shared ECMAScript conversion, iterator closing and method descriptors. */
+#include "builtins.h"
+
 static int object(Value value) {
   int type = zxv_value_type(value);
   if (type == ZXV_ARRAY || type == ZXV_OBJECT || type == ZXV_FUNCTION ||

@@ -27,13 +27,8 @@ enum {
   METHOD_TABLE_ENTRIES = 266
 };
 
-#define OBJECT zxv_builtin(144)
-#define WELL_KNOWN_SYMBOL zxv_builtin(131)
-#define METHOD_DEFINE zxv_builtin(287)
-#define WRAP zxv_builtin(185)
-
 static Value symbol_key(Value name) {
-  return zxv_call1(WELL_KNOWN_SYMBOL, name);
+  return zxv_call1(ENGINE_WELL_KNOWN_SYMBOL, name);
 }
 
 static void hidden(Value target, Value key, Value value) {
@@ -120,7 +115,7 @@ static void add_parent_access(Value it) {
 static Value recordParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
-  hidden(it, zx("constructor"), OBJECT);
+  hidden(it, zx("constructor"), ENGINE_OBJECT);
   add_parent_access(it);
   return it;
 }
@@ -129,7 +124,7 @@ static Value recordParent(Value kind) {
 static Value listParent(Value kind) {
   Value it = zx_array();
   hidden(it, zx("constructor"), zxv_builtin(112));
-  call(METHOD_DEFINE, zx(METHOD_VALUES), zx("values"), zx(0), zx_undefined());
+  call(ENGINE_METHOD_DEFINE, zx(METHOD_VALUES), zx("values"), zx(0), zx_undefined());
   add_methods(it, kind);
   hidden(it, symbol_key(zx("iterator")), zx_get(it, "values"));
   return it;
@@ -144,7 +139,7 @@ static Value text_iterator(Value open, Value args) {
 }
 
 static Value textParent(Value kind) {
-  Value it = zxv_call1(OBJECT, zx("")),
+  Value it = zxv_call1(ENGINE_OBJECT, zx("")),
         open = engine_function(KIND_TEXT_ITERATOR, zx("open"));
   hidden(it, zx("constructor"), zxv_builtin(2));
   add_methods(it, kind);
@@ -156,13 +151,13 @@ static Value textParent(Value kind) {
 /* Booleans, numbers, big integers and symbols. */
 static Value truthParent(Value kind) {
   (void)kind;
-  Value it = zxv_call1(OBJECT, zx_bool(0));
+  Value it = zxv_call1(ENGINE_OBJECT, zx_bool(0));
   hidden(it, zx("constructor"), zxv_builtin(177));
   return it;
 }
 
 static Value numberParent(Value kind) {
-  Value it = zxv_call1(OBJECT, zx(0));
+  Value it = zxv_call1(ENGINE_OBJECT, zx(0));
   hidden(it, zx("constructor"), zxv_builtin(32));
   add_methods(it, kind);
   return it;
@@ -304,7 +299,8 @@ static Value construct_generator(Value source) {
 
 /* The function that makes functions of this kind, called with all its arguments. */
 static Value function_maker(Value parent, Value body, Value name) {
-  Value maker = zxv_is_closure(body) ? call(WRAP, body, zx(0), zx(2), zx(1)) : body;
+  Value maker =
+      zxv_is_closure(body) ? call(ENGINE_WRAP, body, zx(0), zx(2), zx(1)) : body;
   named(maker, name, 1);
   zxv_define_property(
       maker, zx("prototype"),
@@ -380,7 +376,7 @@ static Value table_parent(Value kind, Value constructor, Value name, int core,
   Value it = zxv_object();
   hidden(it, zx("constructor"), constructor);
   if (core) {
-    call(METHOD_DEFINE, zx(core), walk, zx(0), zx_undefined());
+    call(ENGINE_METHOD_DEFINE, zx(core), walk, zx(0), zx_undefined());
   }
   add_methods(it, kind);
   if (core) {
@@ -496,14 +492,16 @@ static Value abstract_view(Value args) {
 
 static Value viewParent(Value kind) {
   Value it = zxv_object();
-  Value constructor = call(WRAP, zxv_callback(abstract_view), zx(0), zx(2), zx(0));
+  Value constructor =
+      call(ENGINE_WRAP, zxv_callback(abstract_view), zx(0), zx(2), zx(0));
   link_constructor(it, constructor, zx("TypedArray"), 0);
   add_species(constructor);
   Value getter = zxv_bind_receiver(view_tag, engine_function(KIND_VIEW, zx("kind")),
                                    zx("get [Symbol.toStringTag]"), zx(0));
   zxv_define_property(it, symbol_key(zx("toStringTag")),
                       zx_props("get", getter, "configurable", 1));
-  call(METHOD_DEFINE, zx(METHOD_VALUES + 64), zx("values"), zx(0), zx_undefined());
+  call(ENGINE_METHOD_DEFINE, zx(METHOD_VALUES + 64), zx("values"), zx(0),
+       zx_undefined());
   add_view_members(it, constructor, kind);
   hidden(it, symbol_key(zx("iterator")), zx_get(it, "values"));
   return it;

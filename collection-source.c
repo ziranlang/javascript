@@ -42,8 +42,8 @@ static Value fill_table(Value table, Value source, Value record, Value item,
   return zx_undefined();
 }
 
-static Value installTableFill(Value iteratorKey) {
-  iteration_install(iteratorKey);
+static Value installTableFill(void) {
+  iteration_install();
   return zxv_callback(fill_table);
 }
 

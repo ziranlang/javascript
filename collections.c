@@ -209,25 +209,22 @@ static Value add_table(Value prototype, Value probe) {
   return state;
 }
 
-/* The frontend gives the prototypes of Map, Set and WeakMap, the engine's own-property
- * lookup, an empty weak map and two well-known symbols. */
-static Value installCollections(Value prototypes, Value own, Value probe,
-                                Value iteratorKey, Value primitiveKey) {
-  Value map = zx_get(prototypes, 0), set = zx_get(prototypes, 1);
+static Value installCollections(void) {
+  Value map = SHARED("Map"), set = SHARED("Set");
   int realm = new_realm(&realms, map);
   if (!realm) {
     return zx_undefined();
   }
   if (realm == 1) {
-    iteration_install(iteratorKey);
-    primitive_key = primitiveKey;
+    iteration_install();
+    primitive_key = WELL_KNOWN("toPrimitive");
   }
   Value state = add_table(map, zx_undefined()),
         constructor = zx_get(map, "constructor");
-  add_table(zx_get(prototypes, 2), probe);
+  add_table(SHARED("WeakMap"), NEW_WEAK_MAP());
   ADD(constructor, "groupBy", 2, group_by, state);
   if (realm == 1) {
-    set_size = zx_get(zx_call(own, set, "size"), "get");
+    set_size = zx_get(zx_call(ENGINE_OWN, set, "size"), "get");
     set_has = zx_get(set, "has");
     set_add = zx_get(set, "add");
     set_delete = zx_get(set, "delete");

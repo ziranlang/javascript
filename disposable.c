@@ -44,13 +44,12 @@ static Value dispose_method(Value unused, Value args) {
   return zx_undefined();
 }
 
-static Value installDisposable(Value wrap, Value map, Value reference, Value suppressed,
-                               Value tag, Value dispose) {
+static Value installDisposable(void) {
   if (!missing(constructor)) {
     return constructor;
   }
-  dispose_key = dispose;
-  constructor = make_stack("DisposableStack", wrap, map, reference, suppressed, tag);
+  dispose_key = WELL_KNOWN("dispose");
+  constructor = make_stack("DisposableStack");
   METHOD("use", 1, use_method);
   METHOD("dispose", 0, dispose_method);
   zxv_define_property(stack_prototype, dispose_key,

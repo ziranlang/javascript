@@ -57,7 +57,7 @@ static Value close(Value record, Value unused) {
   return close_iterator(iterator, unused);
 }
 
-static void iteration_install(Value iteratorKey) {
+static void iteration_install(void) {
   end = zx_object();
-  iterator_key = iteratorKey;
+  iterator_key = WELL_KNOWN("iterator");
 }

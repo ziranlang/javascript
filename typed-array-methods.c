@@ -6,12 +6,8 @@
 /* What NUMERIC does with its first operand, and two kinds it counts. */
 enum { NEW_VIEW = 0, KIND_OF = 6, LENGTH_OF, TRACKS, BUFFER = 1, BIG_INT64 = 13 };
 
-static void installView(Value table) {
-  operations = table;
-}
-
 static Value ask(int question, Value value) {
-  return zxv_call3(zx_get(operations, NUMERIC), zx(BUFFER), zx(question), value);
+  return zxv_call3(ENGINE_NUMERIC, zx(BUFFER), zx(question), value);
 }
 
 static int view_kind(Value value) {
@@ -36,8 +32,7 @@ static double view_length(Value value) {
 }
 
 static Value plain_view(Value view, double length) {
-  return zxv_call3(zx_get(operations, NUMERIC), zx(view_kind(view)), zx(NEW_VIEW),
-                   zx(length));
+  return zxv_call3(ENGINE_NUMERIC, zx(view_kind(view)), zx(NEW_VIEW), zx(length));
 }
 
 /* VALUE as the view would store it. */
@@ -231,7 +226,6 @@ static Value toLocaleString(Value receiver, Value args, Value method) {
 #define EXPORT(name) zxv_export(#name, zxv_callback(name))
 
 static void zx_module_init(void) {
-  EXPORT(installView);
   EXPORT(at);
   EXPORT(slice);
   EXPORT(subarray);

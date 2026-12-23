@@ -196,14 +196,12 @@ static Value getReflect(void) {
   return reflect_namespace;
 }
 
-/* The frontend supplies the engine operations in the enum order above, then
- * the realm's Symbol.toStringTag and Symbol.toPrimitive. Methods are
- * writable, configurable and non-enumerable; none is a constructor. */
-static void installReflect(Value operations, Value tagKey, Value primitiveKey) {
+/* Methods are writable, configurable and non-enumerable; none is a constructor. */
+static void installReflect(void) {
   if (installed) {
     return;
   }
-  engine_install(operations, primitiveKey);
+  engine_install();
   Value reflect = reflect_namespace;
   Value none = zx_undefined();
   define_method(reflect, "defineProperty", 3, zxv_bind_method(reflect_define, none));
@@ -222,7 +220,8 @@ static void installReflect(Value operations, Value tagKey, Value primitiveKey) {
   define_method(reflect, "set", 3, zxv_bind_method(reflect_set, none));
   define_method(reflect, "setPrototypeOf", 2,
                 zxv_bind_method(reflect_set_prototype, none));
-  zxv_define_property(reflect, tagKey, zx_props("value", "Reflect", "configurable", 1));
+  zxv_define_property(reflect, WELL_KNOWN("toStringTag"),
+                      zx_props("value", "Reflect", "configurable", 1));
   original_get = zx_get(reflect, "get");
   original_has = zx_get(reflect, "has");
   original_set = zx_get(reflect, "set");

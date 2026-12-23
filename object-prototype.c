@@ -152,22 +152,19 @@ static Value value_of(Value unused, Value args) {
                    "Object.prototype.valueOf called on null or undefined");
 }
 
-/* Called once per realm with Object.prototype, the engine's operation table,
- * Symbol.toPrimitive and Symbol.toStringTag, the engine's error test, the
- * name of a hidden state and the Object function, which wraps a plain value. */
-static void installObjectPrototype(Value objectPrototype, Value operations,
-                                   Value primitiveKey, Value tagKey, Value isError,
-                                   Value stateName, Value objectFunction) {
+/* Runs once per realm. */
+static void installObjectPrototype(void) {
+  Value objectPrototype = SHARED("Object");
   int realm = new_realm(&realms, objectPrototype);
   if (!realm) {
     return;
   }
   if (realm == 1) {
-    engine_install(operations, primitiveKey);
-    tag_key = tagKey;
-    is_error = isError;
-    state_name = stateName;
-    object_function = objectFunction;
+    engine_install();
+    tag_key = WELL_KNOWN("toStringTag");
+    is_error = ENGINE_IS_ERROR;
+    state_name = ENGINE_STATE_NAME;
+    object_function = ENGINE_OBJECT;
   }
   METHOD(objectPrototype, "hasOwnProperty", 1, has_own_property);
   METHOD(objectPrototype, "isPrototypeOf", 1, is_prototype_of);

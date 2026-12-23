@@ -93,16 +93,16 @@ static void define(Value prototype, const char *name, Value body) {
   define((prototype), name,                                                            \
          zxv_bind_receiver(body, zx_undefined(), zx(name), zx(length)))
 
-static void installLocale(Value operations, Value primitiveKey, Value numberPrototype,
-                          Value bigintPrototype, Value stringPrototype) {
+static void installLocale(void) {
   /* A host that formats itself has values with these methods already. */
   if (installed || !absent(zxv_locale(DATA_HOST, zx_array()))) {
     return;
   }
   installed = 1;
-  engine_install(operations, primitiveKey);
-  METHOD(numberPrototype, "toLocaleString", 0, numberToLocaleString);
-  METHOD(bigintPrototype, "toLocaleString", 0, bigintToLocaleString);
+  engine_install();
+  METHOD(SHARED("Number"), "toLocaleString", 0, numberToLocaleString);
+  METHOD(SHARED("BigInt"), "toLocaleString", 0, bigintToLocaleString);
+  Value stringPrototype = SHARED("String");
   METHOD(stringPrototype, "localeCompare", 1, stringLocaleCompare);
   METHOD(stringPrototype, "normalize", 0, stringNormalize);
 }

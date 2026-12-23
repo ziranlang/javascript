@@ -5,13 +5,6 @@
 
 #include "common.h"
 
-static Value match_key, state_name;
-
-static void installText(Value matchKey, Value stateName) {
-  match_key = matchKey;
-  state_name = stateName;
-}
-
 /* An omitted position stays omitted. */
 static Value to_position(Value value) {
   int type = zxv_value_type(value);
@@ -48,9 +41,9 @@ static Value partOperand(Value receiver, Value args, Value method) {
   int type = zxv_value_type(part);
   if (type == ZXV_OBJECT || type == ZXV_USERDATA || type == ZXV_FUNCTION ||
       type == ZXV_ARRAY) {
-    Value matcher = zx_get(part, match_key);
+    Value matcher = zx_get(part, WELL_KNOWN("match"));
     if (zxv_value_type(matcher) == ZXV_UNDEFINED
-            ? zx_equal(zxv_call1(state_name, part), "RegExp")
+            ? zx_equal(zxv_call1(ENGINE_STATE_NAME, part), "RegExp")
             : zx_truth(matcher)) {
       zxv_throw(zxv_type_error(zx("a regular expression is not a text to search for")));
     }
@@ -90,7 +83,8 @@ static Value languageOperand(Value receiver, Value args, Value method) {
   if (type == ZXV_NULL) {
     zxv_throw(zxv_type_error(zx("Cannot convert undefined or null to object")));
   }
-  if (type == ZXV_OBJECT && zx_equal(zxv_call1(state_name, tags), "Intl.Locale")) {
+  if (type == ZXV_OBJECT &&
+      zx_equal(zxv_call1(ENGINE_STATE_NAME, tags), "Intl.Locale")) {
     tags = zx_list(tags);
     count = 1;
   } else if (type == ZXV_OBJECT || type == ZXV_ARRAY || type == ZXV_USERDATA) {
@@ -119,7 +113,6 @@ static Value fixedText(Value receiver, Value args, Value method) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("installText", zxv_callback(installText));
   zxv_export("numberOperands", zxv_callback(numberOperands));
   zxv_export("textOperand", zxv_callback(textOperand));
   zxv_export("partOperand", zxv_callback(partOperand));

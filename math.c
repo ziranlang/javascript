@@ -211,12 +211,12 @@ static Value getMath(void) {
   return math_namespace;
 }
 
-static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
+static void installMath(void) {
   if (installed) {
     return;
   }
   Value math = math_namespace;
-  primitive_key = primitiveKey;
+  primitive_key = WELL_KNOWN("toPrimitive");
   static const char *const names[] = {
       "abs",   "acos",   "acosh",    "asin", "asinh", "atan",  "atanh",
       "cbrt",  "ceil",   "clz32",    "cos",  "cosh",  "exp",   "expm1",
@@ -224,7 +224,7 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
       "round", "sign",   "sin",      "sinh", "sqrt",  "tan",   "tanh",
       "trunc", "atan2",  "imul",     "pow",  "min",   "max",   "hypot"};
   for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
-    Value context = zx_list(i, primitiveKey);
+    Value context = zx_list(i, primitive_key);
     define_method(math, names[i], ziran_scalar_arity(i),
                   zxv_bind_method(numeric_method, context));
   }
@@ -233,7 +233,7 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
   UNARY_METHODS(KEEP_ORIGINAL)
   BINARY_METHODS(KEEP_ORIGINAL)
   original_random = zx_get(math, "random");
-  define_method(math, "sumPrecise", 1, createSumPrecise(iteratorKey));
+  define_method(math, "sumPrecise", 1, createSumPrecise(WELL_KNOWN("iterator")));
   static const char *const constants[] = {"E",     "LN10", "LN2",     "LOG10E",
                                           "LOG2E", "PI",   "SQRT1_2", "SQRT2"};
   static const double values[] = {
@@ -242,7 +242,8 @@ static void installMath(Value iteratorKey, Value primitiveKey, Value tagKey) {
   for (unsigned i = 0; i < sizeof constants / sizeof *constants; i++) {
     zxv_define_property(math, zx(constants[i]), zx_props("value", values[i]));
   }
-  zxv_define_property(math, tagKey, zx_props("value", "Math", "configurable", 1));
+  zxv_define_property(math, WELL_KNOWN("toStringTag"),
+                      zx_props("value", "Math", "configurable", 1));
   installed = 1;
 }
 

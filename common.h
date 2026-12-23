@@ -99,3 +99,19 @@ static void define_method(Value target, const char *name, int length, Value func
   zxv_define_property(target, zx(name),
                       zx_props("value", function, "writable", 1, "configurable", 1));
 }
+
+/* Every realm has its own shared objects. An installer notes in REALMS the object that
+ * it fills, and gets which realm that is, from 1 up, or 0 when it has filled it before.
+ */
+static int new_realm(Value *realms, Value shared) {
+  if (zxv_value_type(*realms) != ZXV_ARRAY) {
+    *realms = zx_array();
+  }
+  for (int i = 0; i < zx_length(*realms); i++) {
+    if (zxv_same(zx_get(*realms, i), shared)) {
+      return 0;
+    }
+  }
+  zxv_append(*realms, shared);
+  return zx_length(*realms);
+}

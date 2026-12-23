@@ -16,8 +16,7 @@
 /* The format's numbers for the kinds of wrapped values. */
 enum { KIND_STRING = 2, KIND_NUMBER = 32, KIND_BOOLEAN = 177 };
 
-static int installed;
-static Value tag_key, is_error, state_name, object_function;
+static Value realms, tag_key, is_error, state_name, object_function;
 
 static void define(Value target, Value key, Value body) {
   if (zxv_same(zxv_call2(engine_own, target, key), zx_undefined())) {
@@ -54,8 +53,8 @@ static Value to_object(Value value, const char *message) {
 static Value has_own_property(Value unused, Value args) {
   (void)unused;
   Value key = property_key(argument(args, 0));
-  Value target =
-      to_object(receiver_of(args), "Object.prototype.hasOwnProperty called on null or undefined");
+  Value target = to_object(
+      receiver_of(args), "Object.prototype.hasOwnProperty called on null or undefined");
   return zx_bool(!zxv_same(zxv_call2(engine_own, target, key), zx_undefined()));
 }
 
@@ -65,8 +64,8 @@ static Value is_prototype_of(Value unused, Value args) {
   if (!object(value)) {
     return zx_bool(0);
   }
-  Value target =
-      to_object(receiver_of(args), "Object.prototype.isPrototypeOf called on null or undefined");
+  Value target = to_object(
+      receiver_of(args), "Object.prototype.isPrototypeOf called on null or undefined");
   for (;;) {
     value = zxv_call1(engine_prototype, value);
     if (zxv_same(value, zx_null()) || zxv_same(value, zx_undefined())) {
@@ -81,8 +80,9 @@ static Value is_prototype_of(Value unused, Value args) {
 static Value property_is_enumerable(Value unused, Value args) {
   (void)unused;
   Value key = property_key(argument(args, 0));
-  Value target = to_object(receiver_of(args),
-                           "Object.prototype.propertyIsEnumerable called on null or undefined");
+  Value target =
+      to_object(receiver_of(args),
+                "Object.prototype.propertyIsEnumerable called on null or undefined");
   Value descriptor = zxv_call2(engine_own, target, key);
   return zx_bool(!zxv_same(descriptor, zx_undefined()) &&
                  zx_truth(zx_get(descriptor, "enumerable")));
@@ -148,30 +148,33 @@ static Value object_to_string(Value unused, Value args) {
 
 static Value value_of(Value unused, Value args) {
   (void)unused;
-  return to_object(receiver_of(args), "Object.prototype.valueOf called on null or undefined");
+  return to_object(receiver_of(args),
+                   "Object.prototype.valueOf called on null or undefined");
 }
 
-/* Called once with Object.prototype, the engine's operation table,
+/* Called once per realm with Object.prototype, the engine's operation table,
  * Symbol.toPrimitive and Symbol.toStringTag, the engine's error test, the
  * name of a hidden state and the Object function, which wraps a plain value. */
 static void installObjectPrototype(Value objectPrototype, Value operations,
                                    Value primitiveKey, Value tagKey, Value isError,
                                    Value stateName, Value objectFunction) {
-  if (installed) {
+  int realm = new_realm(&realms, objectPrototype);
+  if (!realm) {
     return;
   }
-  engine_install(operations, primitiveKey);
-  tag_key = tagKey;
-  is_error = isError;
-  state_name = stateName;
-  object_function = objectFunction;
+  if (realm == 1) {
+    engine_install(operations, primitiveKey);
+    tag_key = tagKey;
+    is_error = isError;
+    state_name = stateName;
+    object_function = objectFunction;
+  }
   METHOD(objectPrototype, "hasOwnProperty", 1, has_own_property);
   METHOD(objectPrototype, "isPrototypeOf", 1, is_prototype_of);
   METHOD(objectPrototype, "propertyIsEnumerable", 1, property_is_enumerable);
   METHOD(objectPrototype, "toLocaleString", 0, to_locale_string);
   METHOD(objectPrototype, "toString", 0, object_to_string);
   METHOD(objectPrototype, "valueOf", 0, value_of);
-  installed = 1;
 }
 
 static void zx_module_init(void) {

@@ -12,7 +12,7 @@ static const char *const set_names[] = {
     "union",      "intersection", "difference",    "symmetricDifference",
     "isSubsetOf", "isSupersetOf", "isDisjointFrom"};
 
-static int installed;
+static Value realms;
 static Value set_size, set_has, set_add, set_delete, set_values, set_next;
 static Value primitive_key;
 
@@ -213,24 +213,28 @@ static Value add_table(Value prototype, Value probe) {
  * lookup, an empty weak map and two well-known symbols. */
 static Value installCollections(Value prototypes, Value own, Value probe,
                                 Value iteratorKey, Value primitiveKey) {
-  if (installed) {
+  Value map = zx_get(prototypes, 0), set = zx_get(prototypes, 1);
+  int realm = new_realm(&realms, map);
+  if (!realm) {
     return zx_undefined();
   }
-  installed = 1;
-  iteration_install(iteratorKey);
-  primitive_key = primitiveKey;
-  Value map = zx_get(prototypes, 0), set = zx_get(prototypes, 1);
+  if (realm == 1) {
+    iteration_install(iteratorKey);
+    primitive_key = primitiveKey;
+  }
   Value state = add_table(map, zx_undefined()),
         constructor = zx_get(map, "constructor");
   add_table(zx_get(prototypes, 2), probe);
   ADD(constructor, "groupBy", 2, group_by, state);
-  set_size = zx_get(zx_call(own, set, "size"), "get");
-  set_has = zx_get(set, "has");
-  set_add = zx_get(set, "add");
-  set_delete = zx_get(set, "delete");
-  set_values = zx_get(set, "values");
-  set_next = zx_get(zxv_call_this(set_values, zxv_new_set(zx_undefined()), zx_array()),
-                    "next");
+  if (realm == 1) {
+    set_size = zx_get(zx_call(own, set, "size"), "get");
+    set_has = zx_get(set, "has");
+    set_add = zx_get(set, "add");
+    set_delete = zx_get(set, "delete");
+    set_values = zx_get(set, "values");
+    set_next = zx_get(
+        zxv_call_this(set_values, zxv_new_set(zx_undefined()), zx_array()), "next");
+  }
   for (int id = UNION; id <= DISJOINT; id++) {
     ADD(set, set_names[id], 1, set_method, zx(id));
   }
@@ -238,6 +242,6 @@ static Value installCollections(Value prototypes, Value own, Value probe,
 }
 
 static void zx_module_init(void) {
-  installed = 0;
+  realms = zx_undefined();
   zxv_export("installCollections", zxv_callback(installCollections));
 }

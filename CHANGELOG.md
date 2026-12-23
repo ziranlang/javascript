@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `JSON.stringify` takes 3 KB of the C memory stack instead of 38, so a `toJSON` that writes JSON itself nests over 300 deep, and 19 in async functions.
+- Small programs carry less of `parents`: an image has only the parts that its code names, and each realm gets its own shared objects.
 - Iterators have the tag `Iterator` in every program, and what another realm's `Function` makes belongs to that realm.
 - `parents` makes `Object.prototype`, `Array.prototype` and the other shared objects of plain values, for when the compiler names them in an image.
 - `toLocaleLowerCase` and `toLocaleUpperCase` take an `Intl.Locale`, and an object without a length as an empty list.

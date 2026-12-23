@@ -105,16 +105,23 @@ static Value parent_setter(Value unused, Value args) {
   return zx_undefined();
 }
 
-static Value recordParent(Value kind) {
-  (void)kind;
-  Value it = zxv_object(), none = zx_undefined();
-  hidden(it, zx("constructor"), OBJECT);
+/* The compiler drops the call of an add_ function when no code can ask for what it
+ * adds. */
+static void add_parent_access(Value it) {
+  Value none = zx_undefined();
   zxv_define_property(
       it, zx("__proto__"),
       zx_props(
           "get", zxv_bind_receiver(parent_getter, none, zx("get __proto__"), zx(0)),
           "set", zxv_bind_receiver(parent_setter, none, zx("set __proto__"), zx(1)),
           "configurable", 1));
+}
+
+static Value recordParent(Value kind) {
+  (void)kind;
+  Value it = zxv_object();
+  hidden(it, zx("constructor"), OBJECT);
+  add_parent_access(it);
   return it;
 }
 
@@ -199,9 +206,8 @@ static Value set_iterator_tag(Value key, Value args) {
   return zx_undefined();
 }
 
-static Value iteratorParent(Value kind) {
-  (void)kind;
-  Value it = zxv_object(), key = symbol_key(zx("toStringTag"));
+static void add_iterator_tag(Value it) {
+  Value key = symbol_key(zx("toStringTag"));
   zxv_define_property(it, key,
                       zx_props("get",
                                zxv_bind_receiver(iterator_tag, zx_undefined(),
@@ -210,6 +216,12 @@ static Value iteratorParent(Value kind) {
                                zxv_bind_receiver(set_iterator_tag, key,
                                                  zx("set [Symbol.toStringTag]"), zx(1)),
                                "configurable", 1));
+}
+
+static Value iteratorParent(Value kind) {
+  (void)kind;
+  Value it = zxv_object();
+  add_iterator_tag(it);
   hidden(
       it, symbol_key(zx("iterator")),
       zxv_bind_receiver(same_iterator, zx_undefined(), zx("[Symbol.iterator]"), zx(0)));
@@ -226,13 +238,17 @@ static Value asyncIteratorParent(Value kind) {
 }
 
 /* The iterators over a list, a text, a map and a set. */
-static Value itemsParent(Value kind) {
+static void add_items_tag(Value it, int kind) {
   Value names =
       zx_list("Array Iterator", "String Iterator", "Map Iterator", "Set Iterator");
+  tag(it, zx_get(names, kind - KIND_TEXT_ITERATOR + 1));
+}
+
+static Value itemsParent(Value kind) {
   int which = (int)zx_number(kind);
   Value it = zxv_object();
   hidden(it, zx("next"), engine_function(which, zx("next")));
-  tag(it, zx_get(names, which - KIND_TEXT_ITERATOR + 1));
+  add_items_tag(it, which);
   return it;
 }
 
@@ -552,15 +568,23 @@ static Value derived_error(Value constructor, Value name) {
   return it;
 }
 
+static void add_error_text(Value it) {
+  hidden(it, zx("toString"),
+         zxv_bind_receiver(error_string, zx_undefined(), zx("toString"), zx(0)));
+}
+
+static void add_error_stack(Value it) {
+  zxv_define_property(
+      it, zx("stack"),
+      zx_props("get", zxv_bind_receiver(no_stack, zx_undefined(), zx("stack"), zx(0)),
+               "configurable", 1));
+}
+
 static Value errorParent(Value kind) {
   (void)kind;
-  Value it = error_parent(zxv_builtin(118), zx("Error")), none = zx_undefined();
-  hidden(it, zx("toString"),
-         zxv_bind_receiver(error_string, none, zx("toString"), zx(0)));
-  zxv_define_property(it, zx("stack"),
-                      zx_props("get",
-                               zxv_bind_receiver(no_stack, none, zx("stack"), zx(0)),
-                               "configurable", 1));
+  Value it = error_parent(zxv_builtin(118), zx("Error"));
+  add_error_text(it);
+  add_error_stack(it);
   return it;
 }
 

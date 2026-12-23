@@ -34,9 +34,26 @@ static const char *const method_names[] = {
  * running, and one that is running refuses every other call. */
 enum { FRESH, WAITING, RUNNING, FINISHED };
 
-static int installed;
-static Value constructor, prototype, helper_prototype, wrapper_prototype;
+/* Of each realm: the prototype and the constructor of iterators, and the prototypes of
+ * helpers and of wrappers. */
+enum { PROTOTYPE, CONSTRUCTOR, HELPER, WRAPPER, REALM_SIZE, KIND_ITERATOR = 13 };
+
+static Value realms, parts;
 static Value helpers, helpers_get, helpers_set;
+
+static Value of_realm(int part) {
+  if (zxv_same(parts, zx_undefined())) {
+    return parts;
+  }
+  Value shared = zxv_kind_parent(zx(KIND_ITERATOR));
+  for (int i = zx_length(parts) - REALM_SIZE; i > 0; i -= REALM_SIZE) {
+    if (zxv_same(zx_get(parts, i + PROTOTYPE), shared)) {
+      return zx_get(parts, i + part);
+    }
+  }
+  return zx_get(parts, part);
+}
+
 static Value own_property, tag_key, primitive_key;
 
 static int symbol(Value value) {
@@ -84,7 +101,7 @@ static void close_all(Value records, int failed, Value error) {
 
 static Value new_helper(int kind, Value source, Value argument, Value option) {
   Value helper = zx_object();
-  zxv_set_prototype(helper, helper_prototype);
+  zxv_set_prototype(helper, of_realm(HELPER));
   Value state = zx_props("kind", kind, "source", source, "argument", argument, "option",
                          option, "index", 0, "inner", zx_undefined(), "buffer",
                          zx_undefined(), "status", FRESH);
@@ -481,7 +498,7 @@ static Value fixed_get(Value slot, Value args) {
 
 static Value fixed_set(Value slot, Value args) {
   Value receiver = zx_get(args, 0), key = zx_get(slot, 0), value = zx_get(args, 1);
-  if (!object(receiver) || zxv_same(receiver, prototype)) {
+  if (!object(receiver) || zxv_same(receiver, of_realm(PROTOTYPE))) {
     type_error("invalid Iterator prototype setter receiver");
   }
   int written;
@@ -498,7 +515,7 @@ static Value fixed_set(Value slot, Value args) {
   return zx_undefined();
 }
 
-static void fixed_property(Value key, const char *label, Value value) {
+static void fixed_property(Value prototype, Value key, const char *label, Value value) {
   Value slot = zx_list(key, value);
   zxv_define_property(
       prototype, key,
@@ -514,11 +531,11 @@ static void fixed_property(Value key, const char *label, Value value) {
 
 static Value construct(Value target, Value unused) {
   (void)unused;
-  if (missing(target) || zxv_same(target, constructor)) {
+  if (missing(target) || zxv_same(target, of_realm(CONSTRUCTOR))) {
     type_error("Iterator is an abstract constructor");
   }
   Value iterator = zx_object(), parent = zx_get(target, "prototype");
-  zxv_set_prototype(iterator, object(parent) ? parent : prototype);
+  zxv_set_prototype(iterator, object(parent) ? parent : of_realm(PROTOTYPE));
   return iterator;
 }
 
@@ -531,12 +548,12 @@ static Value from(Value unused, Value args) {
   Value record = flattenable(source), iterator = zx_get(record, ITERATOR);
   for (Value at = iterator; object(at);) {
     at = zxv_get_prototype(at);
-    if (zxv_same(at, prototype)) {
+    if (zxv_same(at, of_realm(PROTOTYPE))) {
       return iterator;
     }
   }
   Value wrapper = zx_object();
-  zxv_set_prototype(wrapper, wrapper_prototype);
+  zxv_set_prototype(wrapper, of_realm(WRAPPER));
   zxv_call_this(helpers_set, helpers, zx_list(wrapper, record));
   return wrapper;
 }
@@ -693,19 +710,22 @@ static Value inherits(Value parent, const char *tag) {
  * and own-property lookup, an empty weak map and the well-known symbols. */
 static Value installIterator(Value shared, Value wrap, Value own, Value map,
                              Value symbols) {
-  if (installed) {
-    return constructor;
+  int realm = new_realm(&realms, shared);
+  if (!realm) {
+    return of_realm(CONSTRUCTOR);
   }
-  installed = 1;
-  prototype = shared;
-  own_property = own;
-  helpers = map;
-  helpers_get = zx_get(map, "get");
-  helpers_set = zx_get(map, "set");
-  iteration_install(zx_get(symbols, 0));
-  tag_key = zx_get(symbols, 1);
-  primitive_key = zx_get(symbols, 2);
-  constructor = zx_call(wrap, zxv_callback(construct), 3, 0, 0);
+  if (realm == 1) {
+    parts = zx_array();
+    own_property = own;
+    helpers = map;
+    helpers_get = zx_get(map, "get");
+    helpers_set = zx_get(map, "set");
+    iteration_install(zx_get(symbols, 0));
+    tag_key = zx_get(symbols, 1);
+    primitive_key = zx_get(symbols, 2);
+  }
+  Value prototype = shared,
+        constructor = zx_call(wrap, zxv_callback(construct), 3, 0, 0);
   zxv_define_property(
       constructor, zx("prototype"),
       zx_props("value", prototype, "writable", 0, "enumerable", 0, "configurable", 0));
@@ -724,25 +744,28 @@ static Value installIterator(Value shared, Value wrap, Value own, Value map,
                       zx_props("value",
                                BIND(dispose, zx_undefined(), "[Symbol.dispose]", 0),
                                "writable", 1, "configurable", 1));
-  fixed_property(zx("constructor"), "constructor", constructor);
-  fixed_property(tag_key, "[Symbol.toStringTag]", zx("Iterator"));
-  helper_prototype = inherits(prototype, "Iterator Helper");
+  fixed_property(prototype, zx("constructor"), "constructor", constructor);
+  fixed_property(prototype, tag_key, "[Symbol.toStringTag]", zx("Iterator"));
+  Value helper_prototype = inherits(prototype, "Iterator Helper");
   add(helper_prototype, "next", 0, BIND(helper_next, zx_undefined(), "next", 0));
   add(helper_prototype, "return", 0, BIND(helper_return, zx_undefined(), "return", 0));
-  wrapper_prototype = inherits(prototype, NULL);
+  Value wrapper_prototype = inherits(prototype, NULL);
   add(wrapper_prototype, "next", 0, BIND(wrapper_next, zx_undefined(), "next", 0));
   add(wrapper_prototype, "return", 0,
       BIND(wrapper_return, zx_undefined(), "return", 0));
+  zxv_append(parts, prototype);
+  zxv_append(parts, constructor);
+  zxv_append(parts, helper_prototype);
+  zxv_append(parts, wrapper_prototype);
   return constructor;
 }
 
 static Value getIterator(void) {
-  return constructor;
+  return of_realm(CONSTRUCTOR);
 }
 
 static void zx_module_init(void) {
-  installed = 0;
-  constructor = zx_undefined();
+  realms = parts = zx_undefined();
   zxv_export("installIterator", zxv_callback(installIterator));
   zxv_export("getIterator", zxv_callback(getIterator));
 }

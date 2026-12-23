@@ -10,8 +10,7 @@
 /* The format's numbers for the kinds of wrapped values. */
 enum { KIND_BIGINT = 114, KIND_SYMBOL = 128, KIND_BOOLEAN = 177 };
 
-static int installed;
-static Value own_property, number_function;
+static Value realms, symbols, own_property, number_function;
 
 static int userdata_is(Value value, const char *name) {
   return zxv_value_type(value) == ZXV_USERDATA &&
@@ -138,11 +137,14 @@ static void tag(Value target, Value tag_key, const char *name) {
 static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
                              Value bigintPrototype, Value ownProperty,
                              Value numberFunction, Value primitiveKey, Value tagKey) {
-  if (installed) {
+  int realm = new_realm(&realms, booleanPrototype);
+  if (!realm) {
     return;
   }
-  own_property = ownProperty;
-  number_function = numberFunction;
+  if (realm == 1) {
+    own_property = ownProperty;
+    number_function = numberFunction;
+  }
   METHOD(booleanPrototype, "toString", 0, boolean_string);
   METHOD(booleanPrototype, "valueOf", 0, boolean_value);
   METHOD(symbolPrototype, "toString", 0, symbol_string);
@@ -165,7 +167,6 @@ static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
   METHOD(bigintPrototype, "toString", 0, bigint_string);
   METHOD(bigintPrototype, "valueOf", 0, bigint_value);
   tag(bigintPrototype, tagKey, "BigInt");
-  installed = 1;
 }
 
 /* A well-known symbol as a fixed property of the Symbol function. The
@@ -176,14 +177,13 @@ static void installPrimitive(Value booleanPrototype, Value symbolPrototype,
                         zx_props("value", zxv_call1(wellKnown, zx(name))));            \
   }
 
-/* Called once with the Symbol function, the engine's own-property lookup, its
+/* Called once per realm with the Symbol function, the engine's own-property lookup, its
  * well-known symbols by name, and Symbol.for and Symbol.keyFor. The compiler
  * reads these directly where it can name them; this defines them for code
  * that reads the Symbol function as a value. */
 static void installSymbolStatics(Value symbolFunction, Value ownProperty,
                                  Value wellKnown, Value symbolFor, Value keyFor) {
-  static int done;
-  if (done) {
+  if (!new_realm(&symbols, symbolFunction)) {
     return;
   }
   WELL_KNOWN("asyncDispose");
@@ -210,7 +210,6 @@ static void installSymbolStatics(Value symbolFunction, Value ownProperty,
     zxv_define_property(symbolFunction, zx("keyFor"),
                         zx_props("value", keyFor, "writable", 1, "configurable", 1));
   }
-  done = 1;
 }
 
 static void zx_module_init(void) {

@@ -11,7 +11,7 @@
 
 #include "engine.h"
 
-static int installed;
+static Value realms;
 static Value bind_function;
 
 static Value receiver_of(Value args) {
@@ -41,7 +41,8 @@ static Value argument(Value args, int index) {
 
 static Value function_call(Value unused, Value args) {
   (void)unused;
-  Value target = callable_receiver(args, "Function.prototype.call called on non-function");
+  Value target =
+      callable_receiver(args, "Function.prototype.call called on non-function");
   return zxv_call3(engine_call, target, argument(args, 0), rest(args, 1));
 }
 
@@ -118,18 +119,20 @@ static void define(Value target, Value key, Value body) {
 
 /* The frontend supplies Function.prototype, the engine operation table,
  * Symbol.toPrimitive and the engine's bound function maker. */
-static void installFunction(Value functionPrototype, Value operations, Value primitiveKey,
-                            Value bindFunction) {
-  if (installed) {
+static void installFunction(Value functionPrototype, Value operations,
+                            Value primitiveKey, Value bindFunction) {
+  int realm = new_realm(&realms, functionPrototype);
+  if (!realm) {
     return;
   }
-  engine_install(operations, primitiveKey);
-  bind_function = bindFunction;
+  if (realm == 1) {
+    engine_install(operations, primitiveKey);
+    bind_function = bindFunction;
+  }
   METHOD(functionPrototype, "call", 1, function_call);
   METHOD(functionPrototype, "apply", 2, function_apply);
   METHOD(functionPrototype, "bind", 1, function_bind);
   METHOD(functionPrototype, "toString", 0, function_string);
-  installed = 1;
 }
 
 static void zx_module_init(void) {

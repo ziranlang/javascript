@@ -595,9 +595,20 @@ static Value installPromise(Value wrap, Value ownProperty, Value aggregateError,
   return prototype;
 }
 
+/* The parent of awaitables for the code that sets none itself. */
+static Value promiseParent(Value kind) {
+  (void)kind;
+  Value symbols = zxv_builtin(131);
+  return installPromise(zxv_builtin(185), zxv_builtin(145), zxv_builtin(125),
+                        zxv_call1(symbols, zx("species")),
+                        zxv_call1(symbols, zx("iterator")),
+                        zxv_call1(symbols, zx("toStringTag")));
+}
+
 static void zx_module_init(void) {
   zxv_export("installPromise", zxv_callback(installPromise));
   zxv_export("getPromise", zxv_callback(getPromise));
+  zxv_export("promiseParent", zxv_callback(promiseParent));
   zxv_export("resolve", zxv_callback(resolve));
   zxv_export("adopt", zxv_callback(adopt));
   zxv_export("promised", zxv_callback(promised));

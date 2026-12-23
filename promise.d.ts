@@ -1,4 +1,6 @@
 // Generated from the ZX01 image descriptor table.
+export declare function promiseParent(...args: any[]): any;
+
 export declare function create(...args: any[]): any;
 
 export declare function promised(...args: any[]): any;

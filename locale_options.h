@@ -185,7 +185,9 @@ static Resolved resolve_locale(Value locales) {
     result.base = zxv_locale(DATA_AVAILABLE, zx_list(result.asked));
   }
   if (absent(result.base)) {
-    result.base = zx_get(zxv_locale(DATA_DEFAULTS, zx_array()), 0);
+    /* Without locale data the next question for it says so. */
+    Value defaults = zxv_locale(DATA_DEFAULTS, zx_array());
+    result.base = absent(defaults) ? zx("en") : zx_get(defaults, 0);
     result.asked = result.base;
   }
   result.report = result.base;

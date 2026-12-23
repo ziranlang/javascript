@@ -371,9 +371,14 @@ static Value formatConsole(Value args) {
   return zxv_join_items(parts, zx(""));
 }
 
-static Value write_line(Value error, Value args) {
+/* Warnings are the third output of a program. It goes to the standard errors, but a
+ * device's log can tell them apart. */
+static FILE warnings = {.channel = 4, .permanent = 1};
+
+static Value write_line(Value level, Value args) {
   Value line = formatConsole(args);
-  FILE *stream = zx_truth(error) ? stderr : stdout;
+  int to = (int)zx_number(level);
+  FILE *stream = to == 2 ? &warnings : to ? stderr : stdout;
   /* The C UTF-8 view ends at NUL. Preserve embedded NULs on both streams. */
   int start = 0;
   for (;;) {
@@ -429,11 +434,11 @@ static void installConsoleMember(Value name, Value method) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("log", zxv_bind(write_line, zxv_boolean(0)));
-  zxv_export("info", zxv_bind(write_line, zxv_boolean(0)));
-  zxv_export("debug", zxv_bind(write_line, zxv_boolean(0)));
-  zxv_export("warn", zxv_bind(write_line, zxv_boolean(1)));
-  zxv_export("error", zxv_bind(write_line, zxv_boolean(1)));
+  zxv_export("log", zxv_bind(write_line, zxv_number(0)));
+  zxv_export("info", zxv_bind(write_line, zxv_number(0)));
+  zxv_export("debug", zxv_bind(write_line, zxv_number(0)));
+  zxv_export("warn", zxv_bind(write_line, zxv_number(2)));
+  zxv_export("error", zxv_bind(write_line, zxv_number(1)));
   zxv_export("installConsoleMember", zxv_callback(installConsoleMember));
   zxv_export("getConsole", zxv_callback(getConsole));
   zxv_export("installConsole", zxv_callback(installConsole));

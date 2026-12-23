@@ -170,10 +170,12 @@ static Value name_keys[NAMES];
 static unsigned char name_bytes[NAMES][NAME_ROOM];
 static int name_sizes[NAMES];
 
-/* An open object or array and the place reached in it. */
-enum { DEPTH = 512 };
+/* An open object or array and the place reached in it. A toJSON method can write
+ * JSON itself, so one call holds only a few of them; deeper ones take a call. */
+enum { DEPTH = 512, FRAMES = 12 };
 
-typedef struct {
+typedef struct Frame {
+  struct Frame *outer;
   Value value, keys;
   double length, at;
   int array, plain, count;
@@ -183,12 +185,11 @@ typedef struct {
  * string, so nothing is left to free when a getter throws, and the strings are
  * joined once at the end. Text that UTF-8 can't carry, from rawJSON() or an
  * indent, stands between those strings as it is. */
-enum { ROOM = 16384, SMALL = 2048, GAP = 32 };
+enum { ROOM = 3200, SMALL = 512, GAP = 32 };
 
 typedef struct {
   unsigned char *bytes;
   size_t length;
-  Frame *frames;
   Value replacer, keys, gap, parts, to_json;
   int indented, replaced, flushes, gap_size;
   char gap_bytes[GAP];
@@ -518,16 +519,17 @@ static int write_simple(Writer *w, Value value) {
   return 1;
 }
 
-static void open_container(Writer *w, Value value, int depth) {
+static void open_container(Writer *w, Frame *frame, Frame *outer, Value value,
+                           int depth) {
   if (depth >= DEPTH) {
     zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
   }
-  for (int i = 0; i < depth; i++) {
-    if (zxv_same(w->frames[i].value, value)) {
+  for (Frame *open = outer; open; open = open->outer) {
+    if (zxv_same(open->value, value)) {
       type_error("cyclic JSON value");
     }
   }
-  Frame *frame = &w->frames[depth];
+  frame->outer = outer;
   frame->value = value;
   frame->array = zxv_is_array(value);
   /* A plain array takes numbers; anything else sees the name as text. */
@@ -542,13 +544,12 @@ static void open_container(Writer *w, Value value, int depth) {
   put_byte(w, frame->array ? '[' : '{');
 }
 
-/* Containers wait in frames, so nesting takes no calls. A call costs as much as
+/* Containers wait in frames, so nesting takes few calls. A call costs as much as
  * writing ten bytes; known names and whole numbers are therefore handled here. */
-static void write_container(Writer *w, Value root) {
-  int depth = 0;
-  open_container(w, root, 0);
-  while (depth >= 0) {
-    Frame *frame = &w->frames[depth];
+static void write_container(Writer *w, Frame *outer, Value root, int depth) {
+  Frame frames[FRAMES], *frame = frames;
+  open_container(w, frame, outer, root, depth);
+  while (frame != outer) {
     Value value = frame->value, keys = frame->keys, child = zx_undefined();
     int array = frame->array, plain = frame->plain, count = frame->count, opened = 0;
     double length = frame->length, i = frame->at;
@@ -595,13 +596,19 @@ static void write_container(Writer *w, Value root) {
     if (opened) {
       frame->at = i + 1;
       frame->count = count;
-      open_container(w, child, ++depth);
+      if (frame == frames + FRAMES - 1) {
+        write_container(w, frame, child, depth + 1);
+      } else {
+        open_container(w, frame + 1, frame, child, ++depth);
+        frame++;
+      }
       continue;
     }
     if (count) {
       indent(w, depth);
     }
     put_byte(w, array ? ']' : '}');
+    frame = frame->outer;
     depth--;
   }
 }
@@ -615,8 +622,6 @@ static Value stringify_each(Value args) {
   w.parts = zx_undefined();
   w.flushes = 0;
   w.to_json = zx("toJSON");
-  Frame frames[DEPTH];
-  w.frames = frames;
   w.replacer = zx_get(args, 1);
   w.keys = zx_undefined();
   if (zxv_is_array(w.replacer)) {
@@ -681,7 +686,7 @@ static Value stringify_each(Value args) {
     return value;
   }
   if (!write_simple(&w, value)) {
-    write_container(&w, value);
+    write_container(&w, NULL, value, 0);
   }
   if (!w.flushes) {
     return zxv_string_from_utf8(block, (unsigned)w.length);

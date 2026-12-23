@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `JSON.stringify` takes 3 KB of the C memory stack instead of 38, so a `toJSON` that writes JSON itself nests over 300 deep, and 19 in async functions.
 - `parents` makes `Object.prototype`, `Array.prototype` and the other shared objects of plain values, for when the compiler names them in an image.
 - `toLocaleLowerCase` and `toLocaleUpperCase` take an `Intl.Locale`, and an object without a length as an empty list.
 - `JSON.parse` and `JSON.stringify` handle ordinary data as a whole: 2 to 40 times faster in native programs, and with less memory for large documents.

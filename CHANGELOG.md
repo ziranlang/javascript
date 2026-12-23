@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- What `JSON.parse` says about a wrong text names the sign, its place and the line, as V8 does.
 - An object that extends an error can be given a `stack` of its own.
 - `arguments` makes the arguments object of a function, which the runner made before, now with its iterator.
 - `object` has eight functions of `Object` that the runner had: `groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols`.

@@ -4,6 +4,7 @@
 #include "../json/tree.h"
 #include "common.h"
 #include "number.h"
+#include "json_message.h"
 
 static Value namespace_value, primitive_key, raw_values, raw_get, raw_set;
 static Value syntax_error, freeze_object, number_value, string_value;
@@ -114,7 +115,7 @@ static Value parse_each(Value text, Value callback) {
   options.retain_source = zxv_value_type(callback) == ZXV_FUNCTION;
   ZxJsonRead result = zx_json_read(text, &options);
   if (result.diagnostic.code != ZX_JSON_OK) {
-    zxv_throw(zxv_call1(syntax_error, zx("invalid JSON")));
+    zxv_throw(zxv_call1(syntax_error, json_message(text)));
   }
   if (!options.retain_source) {
     return result.value;

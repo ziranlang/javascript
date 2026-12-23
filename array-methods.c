@@ -35,11 +35,25 @@ static Value new_list(double length) {
   return list;
 }
 
-/* The result belongs to the class of the source, or to its species. */
+/* Whether CLASS is the Array of another realm: the prototype of that function is an
+ * array and cannot be replaced. */
+static int other_array(Value class) {
+  if (!object(class) || zxv_same(class, ENGINE_ARRAY)) {
+    return 0;
+  }
+  Value own = zxv_call2(ENGINE_OWN, class, zx("prototype"));
+  return object(own) && !zx_truth(zx_get(own, "writable")) &&
+         zx_truth(zxv_call1(ENGINE_IS_ARRAY, zx_get(own, "value")));
+}
+
+/* The result belongs to the class of the source, or to its species. An array that came
+ * from another realm gives one of this realm. */
 static Value species(Value list, double length) {
-  Value class = zx_truth(zxv_call1(ENGINE_IS_ARRAY, list))
-                    ? species_class(zx_get(list, "constructor"))
-                    : zx_undefined();
+  Value class = zx_undefined();
+  if (zx_truth(zxv_call1(ENGINE_IS_ARRAY, list))) {
+    class = zx_get(list, "constructor");
+    class = other_array(class) ? zx_undefined() : species_class(class);
+  }
   return missing(class) ? new_list(length) : construct(class, zx_list(length));
 }
 

@@ -15,6 +15,7 @@
 #define ENGINE_CONSTRUCT zxv_builtin(257)
 #define ENGINE_IS_CONSTRUCTOR zxv_builtin(258)
 #define ENGINE_IS_ARRAY zxv_builtin(20)
+#define ENGINE_ARRAY zxv_builtin(112)
 #define ENGINE_IS_ERROR zxv_builtin(127)
 #define ENGINE_NUMERIC zxv_builtin(57)
 #define ENGINE_SHARED zxv_builtin(104)

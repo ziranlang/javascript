@@ -14,6 +14,7 @@ enum {
   KIND_LIST = 2,
   KIND_FUNCTION = 3,
   KIND_ASYNC_FUNCTION = 4,
+  KIND_ITERATOR = 13,
   KIND_GENERATOR = 15,
   KIND_ASYNC_GENERATOR = 16,
   KIND_VIEW = 17,
@@ -180,9 +181,35 @@ static Value same_iterator(Value unused, Value args) {
   return zx_get(args, 0);
 }
 
+static Value iterator_tag(Value unused, Value args) {
+  (void)unused;
+  (void)args;
+  return zx("Iterator");
+}
+
+/* Writing the tag of an iterator gives that iterator one of its own. */
+static Value set_iterator_tag(Value key, Value args) {
+  Value it = zx_get(args, 0);
+  if (!object(it) || zxv_same(it, zxv_kind_parent(zx(KIND_ITERATOR)))) {
+    type_error("invalid Iterator prototype setter receiver");
+  }
+  zxv_define_property(it, key,
+                      zx_props("value", zx_get(args, 1), "writable", 1, "enumerable", 1,
+                               "configurable", 1));
+  return zx_undefined();
+}
+
 static Value iteratorParent(Value kind) {
   (void)kind;
-  Value it = zxv_object();
+  Value it = zxv_object(), key = symbol_key(zx("toStringTag"));
+  zxv_define_property(it, key,
+                      zx_props("get",
+                               zxv_bind_receiver(iterator_tag, zx_undefined(),
+                                                 zx("get [Symbol.toStringTag]"), zx(0)),
+                               "set",
+                               zxv_bind_receiver(set_iterator_tag, key,
+                                                 zx("set [Symbol.toStringTag]"), zx(1)),
+                               "configurable", 1));
   hidden(
       it, symbol_key(zx("iterator")),
       zxv_bind_receiver(same_iterator, zx_undefined(), zx("[Symbol.iterator]"), zx(0)));
@@ -232,11 +259,6 @@ static Value nothing_later(Value unused, Value args) {
   return result;
 }
 
-static Value empty_body(Value args) {
-  (void)args;
-  return zx_undefined();
-}
-
 static void named(Value function, Value name, int length) {
   fixed(function, zx("name"), name);
   fixed(function, zx("length"), zx(length));
@@ -248,13 +270,6 @@ static void empty_source(Value source, const char *message) {
   if (count > 1 || (count && !zx_equal(to_text(zx_get(source, 0)), ""))) {
     type_error(message);
   }
-}
-
-static Value construct_function(Value source) {
-  empty_source(source, "Function source must be known at compile time");
-  Value function = call(WRAP, zxv_callback(empty_body), zx(0), zx(2), zx(0));
-  named(function, zx("anonymous"), 0);
-  return function;
 }
 
 static Value construct_async(Value source) {
@@ -285,9 +300,6 @@ static Value functionParent(Value kind) {
   Value none = zx_undefined();
   Value it = zxv_bind_receiver(nothing, none, zx(""), zx(0));
   Value compile = engine_function((int)zx_number(kind), zx("compile"));
-  if (zxv_same(compile, none)) {
-    compile = zxv_callback(construct_function);
-  }
   hidden(it, zx("constructor"), function_maker(it, compile, zx("Function")));
   Value deny = zxv_bind_receiver(restricted, none, zx(""), zx(0));
   zxv_define_property(it, zx("caller"),

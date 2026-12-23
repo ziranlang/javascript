@@ -133,17 +133,43 @@ static Value from_entries(Value iterator_key, Value args) {
   }
 }
 
-static void installObject(void) {
-  if (installed) {
+/* A program gets only the functions that its code can reach. */
+static int first_time(int part) {
+  int first = !(installed & part);
+  installed |= part;
+  if (first) {
+    object_constructor = ENGINE_OBJECT;
+    object_descriptor = ENGINE_OWN;
+    primitive_key = WELL_KNOWN("toPrimitive");
+  }
+  return first;
+}
+
+static void installFromEntries(void) {
+  if (first_time(1)) {
+    define_method(object_constructor, "fromEntries", 1,
+                  zxv_bind_method(from_entries, WELL_KNOWN("iterator")));
+  }
+}
+
+static void installSameValue(void) {
+  if (first_time(2)) {
+    define_method(object_constructor, "is", 2,
+                  zxv_bind_method(same_value, zx_undefined()));
+  }
+}
+
+static void installHasOwn(void) {
+  if (first_time(4)) {
+    define_method(object_constructor, "hasOwn", 2,
+                  zxv_bind_method(has_own, object_descriptor));
+  }
+}
+
+static void installAccessors(void) {
+  if (!first_time(8)) {
     return;
   }
-  Value target = object_constructor = ENGINE_OBJECT;
-  Value descriptor = object_descriptor = ENGINE_OWN;
-  primitive_key = WELL_KNOWN("toPrimitive");
-  define_method(target, "fromEntries", 1,
-                zxv_bind_method(from_entries, WELL_KNOWN("iterator")));
-  define_method(target, "is", 2, zxv_bind_method(same_value, zx_undefined()));
-  define_method(target, "hasOwn", 2, zxv_bind_method(has_own, descriptor));
   Value prototype = SHARED("Object");
   const char *names[] = {"__defineGetter__", "__defineSetter__", "__lookupGetter__",
                          "__lookupSetter__"};
@@ -158,9 +184,11 @@ static void installObject(void) {
     }
     define_method(prototype, names[i], i < 2 ? 2 : 1, function);
   }
-  installed = 1;
 }
 
 static void zx_module_init(void) {
-  zxv_export("installObject", zxv_callback(installObject));
+  zxv_export("installFromEntries", zxv_callback(installFromEntries));
+  zxv_export("installSameValue", zxv_callback(installSameValue));
+  zxv_export("installHasOwn", zxv_callback(installHasOwn));
+  zxv_export("installAccessors", zxv_callback(installAccessors));
 }

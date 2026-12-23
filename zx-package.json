@@ -109,6 +109,10 @@
       "source": "function.c",
       "kind": "library"
     },
+    "parents": {
+      "source": "parents.c",
+      "kind": "library"
+    },
     "object-prototype": {
       "source": "object-prototype.c",
       "kind": "library"

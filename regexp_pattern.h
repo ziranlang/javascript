@@ -40,7 +40,16 @@ typedef struct {
 /* What the first pass learns about a quantified group. A loop that holds
  * groups or may match nothing needs a group for its repetition. JavaScript
  * refuses a repetition that matches nothing, except the first of "+". */
-enum { RX_LOOP = 1, RX_LOOP_ONCE = 2, RX_LOOP_PLUS = 4 };
+enum {
+  RX_LOOP = 1,
+  RX_LOOP_ONCE = 2,
+  RX_LOOP_PLUS = 4,
+  RX_HOLDS = 8,     /* A repeated group with others inside. */
+  RX_LEFTWARDS = 16 /* A lookbehind for regexp_behind.h. */
+};
+
+/* The length of a lookbehind may vary this much for the engine to do it itself. */
+enum { RX_LOOK_BACK = 40 };
 
 typedef struct {
   const uint16_t *text;
@@ -67,7 +76,9 @@ typedef struct {
   uint32_t outer, here, splits;
   int depth, pass, behind, named;
   int leading, no_leading, forward;
-  int shy;       /* How many parts so far would rather match nothing. */
+  int shy;                 /* How many parts so far would rather match nothing. */
+  uint32_t varying;        /* The sum of what quantifiers so far leave open, limited. */
+  int choices, references; /* How many "|" and references came so far. */
   int uncertain; /* Whether a counted repetition can end earlier than it should. */
 } Rx;
 
@@ -1163,8 +1174,9 @@ static void rx_class_body(Rx *rx, RxClass *out, int depth) {
   }
 }
 
-/* Gives whether it can match nothing, as a string of a v class. */
-static int rx_class_atom(Rx *rx) {
+/* Gives whether it can match nothing, as a string of a v class. STRINGS tells whether
+ * it can match more than one character. */
+static int rx_class_atom(Rx *rx, int *strings) {
   int empty = 0;
   RxClass value = {0};
   int negated = rx_take(rx, '^');
@@ -1176,6 +1188,7 @@ static int rx_class_atom(Rx *rx) {
   if (value.string_count && negated) {
     rx_fail(rx, "negated character class may contain strings");
   }
+  *strings = value.string_count != 0;
   if (value.string_count) {
     rx_emit(rx, "(?:");
     int any = 0;
@@ -1351,6 +1364,7 @@ static int rx_referable(const Rx *rx, uint32_t group) {
 
 static void rx_named_reference(Rx *rx) {
   size_t start, length;
+  rx->references++;
   if (!rx_take(rx, '<') || !rx_group_name(rx, &start, &length)) {
     rx_fail(rx, "invalid named reference");
     return;
@@ -1382,39 +1396,42 @@ typedef struct {
   int shy; /* The number of shy parts before it. */
 } RxAtom;
 
-/* The atom after "(". Its ALLOWED is 0 for an assertion that no quantifier may
- * follow and 2 for one that it may. */
-static void rx_group(Rx *rx, RxAtom *atom) {
-  size_t open = atom->open = rx->open_count++;
-  uint32_t outer = rx->outer, group = 0;
-  unsigned mode = rx->mode;
-  int behind = rx->behind, assertion = 0;
+/* What stands after "(" and before the content of the group. */
+typedef struct {
+  uint32_t group; /* The program's number, or 0. */
+
+  enum { RX_NO_ASSERTION, RX_LOOKS_BEHIND, RX_LOOKS_AHEAD } assertion;
+
+  int negative;
+} RxHead;
+
+static RxHead rx_head(Rx *rx) {
+  size_t open = rx->open_count++;
+  RxHead head = {0};
+  uint32_t group = 0;
   rx->repeated = rx_grow(rx, rx->repeated, open, &rx->open_capacity, 1);
   if (open >= rx->open_capacity) {
-    return;
+    return head;
   }
   if (!rx->pass) {
     rx->repeated[open] = 0;
   }
-  size_t before = rx->groups;
   if (!rx_take(rx, '?')) {
     group = (uint32_t)++rx->groups;
   } else if (rx_take(rx, ':')) {
     /* Below. */
   } else if (rx_is(rx, 0, '=') || rx_is(rx, 0, '!')) {
-    assertion = rx_points(rx) ? 1 : 2;
-    rx->behind = 0;
-    rx_emit(rx, rx->text[rx->at++] == '=' ? "(?=" : "(?!");
+    head.assertion = RX_LOOKS_AHEAD;
+    head.negative = rx->text[rx->at++] == '!';
   } else if (rx_is(rx, 0, '<') && (rx_is(rx, 1, '=') || rx_is(rx, 1, '!'))) {
-    assertion = 1;
-    rx->behind = 1;
-    rx_emit(rx, rx->text[rx->at + 1] == '=' ? "(?<=" : "(?<!");
+    head.assertion = RX_LOOKS_BEHIND;
+    head.negative = rx->text[rx->at + 1] == '!';
     rx->at += 2;
   } else if (rx_take(rx, '<')) {
     RxName name = {0};
     group = (uint32_t)++rx->groups;
     if (!rx_group_name(rx, &name.start, &name.length)) {
-      return;
+      return head;
     }
     name.group = group;
     name.branch = rx->here;
@@ -1443,7 +1460,7 @@ static void rx_group(Rx *rx, RxAtom *atom) {
         removing = 1;
       } else if (!bit || (seen & bit)) {
         rx_fail(rx, "invalid group");
-        return;
+        return head;
       } else {
         seen |= bit;
         rx->mode = removing ? rx->mode & ~bit : rx->mode | bit;
@@ -1451,7 +1468,7 @@ static void rx_group(Rx *rx, RxAtom *atom) {
     }
     if (!rx_take(rx, ':') || !seen) {
       rx_fail(rx, "invalid group");
-      return;
+      return head;
     }
   }
   if (group) {
@@ -1459,10 +1476,48 @@ static void rx_group(Rx *rx, RxAtom *atom) {
     unsigned char *closed = realloc(rx->closed, rx->group_capacity + 1);
     if (!closed || group >= rx->group_capacity) {
       rx_fail(rx, "out of memory");
-      return;
+      return head;
     }
     rx->closed = closed;
     rx->closed[group] = 0;
+  }
+  head.group = group;
+  return head;
+}
+
+/* Turns case folding on or off, as the mode says, up to a ")". */
+static void rx_folding(Rx *rx) {
+  rx_emit(rx, !(rx->mode & RX_IGNORE) ? "(?-i:" : rx_points(rx) ? "(?i:" : "(?ir:");
+}
+
+static int rx_escape(Rx *rx);
+static int rx_plain_atom(Rx *rx, unsigned c);
+static int rx_braces(Rx *rx, uint32_t *low, uint32_t *high);
+
+#include "regexp_behind.h"
+
+/* The atom after "(". Its ALLOWED is 0 for an assertion that no quantifier may
+ * follow and 2 for one that it may. */
+static void rx_group(Rx *rx, RxAtom *atom) {
+  size_t open = atom->open = rx->open_count, before = rx->groups;
+  uint32_t outer = rx->outer, varying = rx->varying;
+  unsigned mode = rx->mode;
+  int behind = rx->behind, parts = rx->choices, references = rx->references;
+  RxHead head = rx_head(rx);
+  uint32_t group = head.group;
+  if (rx->error) {
+    return;
+  }
+  int assertion =
+      head.assertion == RX_LOOKS_AHEAD && !rx_points(rx) ? 2 : head.assertion != 0;
+  int leftwards = rx->pass && head.assertion == RX_LOOKS_BEHIND &&
+                  (rx->repeated[open] & RX_LEFTWARDS);
+  if (assertion) {
+    rx->behind = head.assertion == RX_LOOKS_BEHIND;
+    if (!leftwards) {
+      rx_emit(rx, rx->behind ? "(?<" : "(?");
+      rx_unit(rx, head.negative ? '!' : '=');
+    }
   }
   /* A repeated group that holds others becomes one itself, so that a match
    * can tell which of them belong to its last repetition. */
@@ -1491,15 +1546,28 @@ static void rx_group(Rx *rx, RxAtom *atom) {
     rx_unit(rx, '(');
   }
   if (folding) {
-    rx_emit(rx, !(rx->mode & RX_IGNORE) ? "(?-i:" : rx_points(rx) ? "(?i:" : "(?ir:");
+    rx_folding(rx);
   } else if (!assertion && !counted) {
     rx_emit(rx, "(?:");
   }
-  atom->empty = rx_disjunction(rx);
+  if (leftwards) {
+    rx_behind(rx, head.negative);
+  } else {
+    atom->empty = rx_disjunction(rx);
+  }
   if (!rx_take(rx, ')')) {
     rx_fail(rx, "unterminated group");
   }
-  rx_unit(rx, ')');
+  if (!leftwards) {
+    rx_unit(rx, ')');
+  }
+  int held = rx->groups > before;
+  if (!rx->pass && head.assertion == RX_LOOKS_BEHIND && !rx->error &&
+      (rx->varying - varying > RX_LOOK_BACK || rx->references > references ||
+       (held && (rx->varying > varying || rx->choices > parts)))) {
+    rx->repeated[open] |= RX_LEFTWARDS;
+    rx->varying += RX_LOOK_BACK + 1; /* For one around it. */
+  }
   if (folding && counted) {
     rx_unit(rx, ')');
   }
@@ -1509,7 +1577,7 @@ static void rx_group(Rx *rx, RxAtom *atom) {
   rx->mode = mode;
   rx->outer = outer;
   rx->behind = behind;
-  atom->captures = rx->groups > before;
+  atom->captures = held;
   atom->allowed = assertion == 1 ? 0 : assertion == 2 ? 2 : 1;
   atom->empty |= assertion != 0;
 }
@@ -1581,6 +1649,8 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
     return 1;
   }
   int lazy = rx_take(rx, '?');
+  rx->varying += high - low > RX_LOOK_BACK ? RX_LOOK_BACK + 1 : high - low;
+  rx->varying += atom->captures && high > 1; /* Which round comes last? */
   /* Repeating a reference that matches nothing changes nothing. */
   int group = atom->open != RX_NO_GROUP && atom->allowed == 1;
   int empty = group && atom->empty, again = empty && high > 1;
@@ -1594,7 +1664,8 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
   if (!rx->pass && group && (atom->captures || (empty && !low) || again)) {
     int plus = !lazy && high > RX_MAX_REPEAT ? RX_LOOP_PLUS : 0;
     rx->repeated[atom->open] =
-        low == 1 && again ? RX_LOOP | RX_LOOP_ONCE | plus : RX_LOOP;
+        (low == 1 && again ? RX_LOOP | RX_LOOP_ONCE | plus : RX_LOOP) |
+        (atom->captures ? RX_HOLDS : 0);
   }
   if (low > RX_MAX_REPEAT) {
     if (low <= (1u << 28)) {
@@ -1743,6 +1814,7 @@ static int rx_escape(Rx *rx) {
     if (!rx->pass) {
       /* Reference or octal escape, the number of groups decides later. */
       rx->at = end;
+      rx->references++;
       return 1;
     }
     if (number <= rx->total) {
@@ -1761,10 +1833,32 @@ static int rx_escape(Rx *rx) {
   return 1;
 }
 
+/* ^, $, . or a character of its own. Gives 0 for the first two. */
+static int rx_plain_atom(Rx *rx, unsigned c) {
+  static const char lines[] = "\\x{a}\\x{d}\\x{2028}\\x{2029}]";
+  if (c != '^' && c != '$' && c != '.') {
+    rx_character(rx, rx_literal(rx, rx_points(rx)));
+    return 1;
+  }
+  rx->at++;
+  if (c != '.' && !(rx->mode & RX_MULTI)) {
+    rx_emit(rx, c == '^' ? "\\A" : "\\z");
+  } else if (c != '.') {
+    rx_emit(rx, c == '^' ? "(?:\\A|(?<=[" : "(?:\\z|(?=[");
+    rx_emit(rx, lines);
+    rx_emit(rx, "))");
+  } else if (rx->mode & RX_DOT) {
+    rx_any(rx);
+  } else {
+    rx_emit(rx, "[^");
+    rx_emit(rx, lines);
+  }
+  return c == '.';
+}
+
 /* Alternatives up to the end or a closing parenthesis. Gives whether one can match
  * nothing. A nested group costs two calls, this and rx_group. */
 static int rx_disjunction(Rx *rx) {
-  static const char lines[] = "[\\x{a}\\x{d}\\x{2028}\\x{2029}]";
   int empty = 0;
   uint32_t around = rx->here, split = ++rx->splits;
   if (++rx->depth > RX_MAX_DEPTH) {
@@ -1782,30 +1876,13 @@ static int rx_disjunction(Rx *rx) {
         rx_group(rx, &atom);
       } else if (c == '[') {
         rx->at++;
-        atom.empty = rx_class_atom(rx);
+        int strings;
+        atom.empty = rx_class_atom(rx, &strings);
       } else if (c == '\\') {
         rx->at++;
         unsigned next = rx_peek(rx, 0);
         atom.allowed = rx_escape(rx);
         atom.empty = !atom.allowed || rx_digit(next) || next == 'k';
-      } else if (c == '^' || c == '$') {
-        rx->at++;
-        atom.allowed = 0;
-        atom.empty = 1;
-        if (rx->mode & RX_MULTI) {
-          rx_emit(rx, c == '^' ? "(?:\\A|(?<=" : "(?:\\z|(?=");
-          rx_emit(rx, lines);
-          rx_emit(rx, "))");
-        } else {
-          rx_emit(rx, c == '^' ? "\\A" : "\\z");
-        }
-      } else if (c == '.') {
-        rx->at++;
-        if (rx->mode & RX_DOT) {
-          rx_any(rx);
-        } else {
-          rx_emit(rx, "[^\\x{a}\\x{d}\\x{2028}\\x{2029}]");
-        }
       } else if (c == '*' || c == '+' || c == '?') {
         rx_fail(rx, "nothing to repeat");
       } else if (c == '{' || c == '}' || c == ']') {
@@ -1820,7 +1897,8 @@ static int rx_disjunction(Rx *rx) {
           rx_point(rx, c);
         }
       } else {
-        rx_character(rx, rx_literal(rx, rx_points(rx)));
+        atom.allowed = rx_plain_atom(rx, c);
+        atom.empty = !atom.allowed;
       }
       if (!rx->error) {
         nothing &= rx_quantifier(rx, start, &atom);
@@ -1828,6 +1906,7 @@ static int rx_disjunction(Rx *rx) {
     }
     empty |= nothing;
     if (rx_is(rx, 0, '|')) {
+      rx->choices++;
       rx->shy += nothing;
       rx_unit(rx, '|');
       if (rx->depth == 1 && rx->leading) {
@@ -1861,7 +1940,8 @@ static void rx_leading_run(Rx *rx) {
   unsigned c = rx_peek(rx, 0);
   int single = 1;
   if (rx_take(rx, '[')) {
-    rx_class_atom(rx);
+    int strings;
+    rx_class_atom(rx, &strings);
   } else if (rx_take(rx, '\\')) {
     single = !rx_digit(rx_peek(rx, 0)) && !rx_is(rx, 0, 'k') && rx_escape(rx);
   } else if (c == '.') {
@@ -1956,6 +2036,8 @@ static void rx_translate(Rx *rx, const uint16_t *text, size_t length, unsigned m
     rx->outer = rx->here = rx->splits = 0;
     rx->branch_count = 1;
     rx->depth = rx->behind = 0;
+    rx->varying = 0;
+    rx->choices = rx->references = 0;
     if (!rx->pass) {
       rx->name_count = rx->names_count = 0;
     }

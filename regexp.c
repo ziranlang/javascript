@@ -67,6 +67,10 @@ static Value regexp_with(Value state, Value prototype) {
 
 /* The compiler makes the state of a literal; each evaluation is a new object. */
 static Value literalRegExp(Value state) {
+  if (zxv_is_string(zx_get(state, PATTERN))) {
+    /* Why the engine refuses it. */
+    zxv_throw(zxv_call1(ENGINE_SYNTAX_ERROR, zx_get(state, PATTERN)));
+  }
   return regexp_with(state, regexp_prototype);
 }
 

@@ -1,13 +1,16 @@
 /* The objects that ECMAScript's plain values share: Object.prototype, Array.prototype
  * and the others. The compiler names one maker for each kind of value that a program
- * can ask about, and the engine calls it when the object is first needed. A maker gives
- * the constructor, the methods that the program uses and what no other adapter adds;
- * object-prototype.c, function.c, primitive.c, iterator.c and collections.c then
- * install theirs as before. */
+ * can ask about, and the engine calls it when a realm first needs the object. A maker
+ * gives the constructor and the methods that the program uses; iterator.c and
+ * collections.c install theirs. */
+#include <math.h>
 #include <stddef.h>
 #include <zx.h>
 
 #include "common.h"
+#include "number.h"
+
+#include "engine.h"
 
 /* The format's numbers for kinds of values, for its functions and for its methods. */
 enum {
@@ -76,6 +79,20 @@ static void add_methods(Value target, Value kind) {
   }
 }
 
+/* The engine needs the C function's own name at each binding. */
+#define METHOD(target, name, length, function)                                         \
+  hidden((target), zx(name),                                                           \
+         zxv_bind_receiver(function, zx_undefined(), zx(name), zx(length)))
+
+static Value receiver_of(Value args) {
+  return zx_get(args, 0);
+}
+
+#include "plain_methods.h"
+#include "record_methods.h"
+
+#include "function_methods.h"
+
 /* Records. */
 static Value parent_getter(Value unused, Value args) {
   (void)unused;
@@ -117,6 +134,7 @@ static Value recordParent(Value kind) {
   Value it = zxv_object();
   hidden(it, zx("constructor"), ENGINE_OBJECT);
   add_parent_access(it);
+  add_record_methods(it);
   return it;
 }
 
@@ -153,6 +171,7 @@ static Value truthParent(Value kind) {
   (void)kind;
   Value it = zxv_call1(ENGINE_OBJECT, zx_bool(0));
   hidden(it, zx("constructor"), zxv_builtin(177));
+  add_truth_methods(it);
   return it;
 }
 
@@ -167,6 +186,7 @@ static Value bigParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
   hidden(it, zx("constructor"), zxv_builtin(114));
+  add_big_methods(it);
   return it;
 }
 
@@ -174,6 +194,8 @@ static Value symbolParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
   hidden(it, zx("constructor"), zxv_builtin(128));
+  add_symbol_methods(it);
+  add_symbol_statics(ENGINE_SYMBOL);
   return it;
 }
 
@@ -321,6 +343,7 @@ static Value functionParent(Value kind) {
   Value inherits = engine_function((int)zx_number(kind), zx("inherits"));
   named(inherits, zx("[Symbol.hasInstance]"), 1);
   zxv_define_property(it, symbol_key(zx("hasInstance")), zx_props("value", inherits));
+  add_function_methods(it);
   return it;
 }
 

@@ -1,53 +1,25 @@
-/* The methods of Object.prototype: hasOwnProperty, isPrototypeOf,
- * propertyIsEnumerable, toLocaleString, toString and valueOf, over the
- * engine's object operations. The engine keeps no class tag of its own: an
- * object reports its kind through what the engine can tell about any value
- * (array, callable, error, wrapped plain value) and through the name that a
- * language module gave its hidden state. */
-#include <math.h>
-#include <stddef.h>
-#include <zx.h>
-
-#include "common.h"
-#include "number.h"
-
-#include "engine.h"
+/* The methods of Object.prototype over the engine's object operations. The engine keeps
+ * no class tag of its own: an object reports its kind through what the engine can tell
+ * about any value (array, callable, error, wrapped plain value) and through the name
+ * that a language module gave its hidden state. */
 
 /* The format's numbers for the kinds of wrapped values. */
-enum { KIND_STRING = 2, KIND_NUMBER = 32, KIND_BOOLEAN = 177 };
-
-static Value realms, tag_key, is_error, state_name, object_function;
-
-static void define(Value target, Value key, Value body) {
-  if (zxv_same(zxv_call2(engine_own, target, key), zx_undefined())) {
-    zxv_call3(engine_define, target, key,
-              zx_props("value", body, "writable", 1, "configurable", 1));
-  }
-}
-
-/* The engine needs the C function's own name at each binding. */
-#define METHOD(target, name, length, function)                                         \
-  define((target), zx(name),                                                           \
-         zxv_bind_receiver(function, zx_undefined(), zx(name), zx(length)))
-
-static Value receiver_of(Value args) {
-  return zx_get(args, 0);
-}
+enum { WRAPS_STRING = 2, WRAPS_NUMBER = 32 };
 
 static Value argument(Value args, int index) {
   return zx_length(args) > index + 1 ? zx_get(args, index + 1) : zx_undefined();
 }
 
-static int nothing(Value value) {
+static int is_nothing(Value value) {
   return zxv_same(value, zx_undefined()) || zxv_same(value, zx_null());
 }
 
 /* ToObject: undefined and null have no object. */
 static Value to_object(Value value, const char *message) {
-  if (nothing(value)) {
+  if (is_nothing(value)) {
     type_error(message);
   }
-  return object(value) ? value : zxv_call1(object_function, value);
+  return object(value) ? value : zxv_call1(ENGINE_OBJECT, value);
 }
 
 static Value has_own_property(Value unused, Value args) {
@@ -91,7 +63,7 @@ static Value property_is_enumerable(Value unused, Value args) {
 static Value to_locale_string(Value unused, Value args) {
   (void)unused;
   Value target = receiver_of(args);
-  if (nothing(target)) {
+  if (is_nothing(target)) {
     type_error("Object.prototype.toLocaleString called on null or undefined");
   }
   Value method = zx_get(target, "toString");
@@ -109,16 +81,16 @@ static const char *builtin_tag(Value target) {
   if (callable(target)) {
     return "Function";
   }
-  if (zx_truth(zxv_call1(is_error, target))) {
+  if (zx_truth(zxv_call1(ENGINE_IS_ERROR, target))) {
     return "Error";
   }
-  if (zxv_boxed_is(target, KIND_BOOLEAN)) {
+  if (zxv_boxed_is(target, WRAPS_BOOLEAN)) {
     return "Boolean";
   }
-  if (zxv_boxed_is(target, KIND_NUMBER)) {
+  if (zxv_boxed_is(target, WRAPS_NUMBER)) {
     return "Number";
   }
-  if (zxv_boxed_is(target, KIND_STRING)) {
+  if (zxv_boxed_is(target, WRAPS_STRING)) {
     return "String";
   }
   return NULL;
@@ -135,11 +107,11 @@ static Value object_to_string(Value unused, Value args) {
   }
   Value target = to_object(receiver, "");
   const char *known = builtin_tag(target);
-  Value tag = known ? zx(known) : zxv_call1(state_name, target);
+  Value tag = known ? zx(known) : zxv_call1(ENGINE_STATE_NAME, target);
   if (!zxv_is_string(tag)) {
     tag = zx("Object");
   }
-  Value custom = zxv_call3(engine_get, target, tag_key, target);
+  Value custom = zxv_call3(engine_get, target, WELL_KNOWN("toStringTag"), target);
   if (zxv_is_string(custom)) {
     tag = custom;
   }
@@ -152,28 +124,12 @@ static Value value_of(Value unused, Value args) {
                    "Object.prototype.valueOf called on null or undefined");
 }
 
-/* Runs once per realm. */
-static void installObjectPrototype(void) {
-  Value objectPrototype = SHARED("Object");
-  int realm = new_realm(&realms, objectPrototype);
-  if (!realm) {
-    return;
-  }
-  if (realm == 1) {
-    engine_install();
-    tag_key = WELL_KNOWN("toStringTag");
-    is_error = ENGINE_IS_ERROR;
-    state_name = ENGINE_STATE_NAME;
-    object_function = ENGINE_OBJECT;
-  }
-  METHOD(objectPrototype, "hasOwnProperty", 1, has_own_property);
-  METHOD(objectPrototype, "isPrototypeOf", 1, is_prototype_of);
-  METHOD(objectPrototype, "propertyIsEnumerable", 1, property_is_enumerable);
-  METHOD(objectPrototype, "toLocaleString", 0, to_locale_string);
-  METHOD(objectPrototype, "toString", 0, object_to_string);
-  METHOD(objectPrototype, "valueOf", 0, value_of);
-}
-
-static void zx_module_init(void) {
-  zxv_export("installObjectPrototype", zxv_callback(installObjectPrototype));
+static void add_record_methods(Value it) {
+  engine_install();
+  METHOD(it, "hasOwnProperty", 1, has_own_property);
+  METHOD(it, "isPrototypeOf", 1, is_prototype_of);
+  METHOD(it, "propertyIsEnumerable", 1, property_is_enumerable);
+  METHOD(it, "toLocaleString", 0, to_locale_string);
+  METHOD(it, "toString", 0, object_to_string);
+  METHOD(it, "valueOf", 0, value_of);
 }

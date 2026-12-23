@@ -27,21 +27,17 @@ styling and V8-only internal slots are outside this entry’s scope.
 
 ## Boolean, Symbol and BigInt methods
 
-`ziran/javascript/primitive` defines `toString` and `valueOf` of
-`Boolean.prototype`, `Symbol.prototype` and `BigInt.prototype`, and
-`Symbol.prototype.description`, `[Symbol.toPrimitive]` and the two
-`[Symbol.toStringTag]` values. A method accepts the plain value or an object that
-wraps one of its class, read with the engine's `BOXED_VALUE`. The compiler links it
-into programs that can reach these methods and calls `installPrimitive` once with
-the three prototypes before any other adapter of this package. A prototype that
-already has the method as its own property keeps it, such as a browser's own.
-`BigInt.prototype.toLocaleString` stays with the engine's locale formatting.
+`parents.c` makes the shared objects of plain values, once per realm and when code first
+needs one. It takes these methods from three files, and an image has only the groups that
+its live code can reach. In a browser the browser's own methods stay.
 
-`installSymbolStatics` gives the `Symbol` function its own properties: the
-well-known symbols, such as `Symbol.iterator`, as fixed properties, and `for` and
-`keyFor`. The compiler calls it only in programs that read the `Symbol` function
-itself or one of these properties through it; a property the function already
-has stays.
+`plain_methods.h` defines `toString` and `valueOf` of `Boolean.prototype`,
+`Symbol.prototype` and `BigInt.prototype`, and `Symbol.prototype.description`,
+`[Symbol.toPrimitive]` and the two `[Symbol.toStringTag]` values. A method accepts the
+plain value or an object that wraps one of its class, read with the engine's
+`BOXED_VALUE`. `BigInt.prototype.toLocaleString` is in `locale.c`. Programs that read
+the `Symbol` function itself also get its own properties: the well-known symbols, such
+as `Symbol.iterator`, `for` and `keyFor`.
 
 `function-prototype`: `functionPrototype` and `generatorPrototype` make the object a function or generator gets as its lazy `prototype` member.
 
@@ -54,27 +50,21 @@ read the `Object` function itself.
 
 ## Function methods
 
-`ziran/javascript/function` defines `call`, `apply`, `bind` and `toString` of
+`function_methods.h` defines `call`, `apply`, `bind` and `toString` of
 `Function.prototype`. `call` and `apply` call through the engine's `CALL_THIS`.
 `bind` makes the engine's bound function with `BIND`, which also constructs and
 answers `instanceof` for its target, and gives it ECMAScript's `length` and
 `bound` name. `toString` writes the native function form, because the engine
-keeps no source text. The compiler links it into programs that can reach these
-methods and calls `installFunction` once with `Function.prototype`. A method the
-prototype already has, as in a browser, stays.
+keeps no source text.
 
 ## Object.prototype methods
 
-`ziran/javascript/object-prototype` defines `hasOwnProperty`, `isPrototypeOf`,
+`record_methods.h` defines `hasOwnProperty`, `isPrototypeOf`,
 `propertyIsEnumerable`, `toLocaleString`, `toString` and `valueOf` of
 `Object.prototype`. `toString` gives the `[object Tag]` form: `Array`,
 `Function`, `Error`, the wrapper kinds, the class name of a hidden state from
 the engine's `STATE_NAME`, or `Object`, and a `Symbol.toStringTag` property
-replaces it. The compiler links it into JavaScript and TypeScript programs that
-name one of these methods, convert a value that may be an object, or reflect on
-prototypes, and calls `installObjectPrototype` once with `Object.prototype`.
-The call stays in the image only where a live function can reach the methods.
-A method the prototype already has, as in a browser, stays.
+replaces it.
 
 ## Promise
 

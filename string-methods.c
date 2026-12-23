@@ -90,8 +90,14 @@ static Value languageOperand(Value receiver, Value args, Value method) {
   if (type == ZXV_NULL) {
     zxv_throw(zxv_type_error(zx("Cannot convert undefined or null to object")));
   }
-  if (type == ZXV_OBJECT || type == ZXV_ARRAY || type == ZXV_USERDATA) {
-    count = (int)zx_number(zx_get(tags, "length"));
+  if (type == ZXV_OBJECT && zx_equal(zxv_call1(state_name, tags), "Intl.Locale")) {
+    tags = zx_list(tags);
+    count = 1;
+  } else if (type == ZXV_OBJECT || type == ZXV_ARRAY || type == ZXV_USERDATA) {
+    /* An object without a length is an empty list. */
+    Value size = zx_get(tags, "length");
+    double length = zxv_is_number(size) ? zx_number(size) : 0;
+    count = length > 0 ? (int)(length < 0x7fffffff ? length : 0x7fffffff) : 0;
   }
   for (int i = 0; i < count; i++) {
     Value tag = zx_get(tags, i);

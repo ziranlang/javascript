@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `toLocaleLowerCase` and `toLocaleUpperCase` take an `Intl.Locale`, and an object without a length as an empty list.
 - `JSON.parse` and `JSON.stringify` handle ordinary data as a whole: 2 to 40 times faster in native programs, and with less memory for large documents.
 - `JSON.stringify` joins large output once instead of at every 16 KB, and writes an indent without joining strings.
 - `structuredClone` is a C module and copies errors, patterns, boxed values, BigInt and array holes too.

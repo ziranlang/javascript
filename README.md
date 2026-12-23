@@ -104,6 +104,19 @@ locales without locale data, so `toLocaleString` with plain digits works on ever
 `Intl.DurationFormat` is missing. Texts follow the installed locale data, so they
 can differ between its releases.
 
+Android apps use the locale data of the device, so older versions know less:
+
+- `formatRangeToParts` of dates gives the start, the dash and the end as one literal each.
+- Number ranges are always written in full, such as `3,00 € – 5,00 €`.
+- Lists with "or" and lists of units are English before Android 13, all lists before
+  Android 8. Quarters in relative times are English before Android 9, where words such
+  as "tomorrow" are missing too. Units that the device doesn't know are English.
+- Android 5 and 6 have no locale data for apps. Dates, numbers, currencies, names and
+  sorting work there, but plural forms, lists, relative times, compact numbers and units
+  are English, digits are always grouped by three, calendars other than the Gregorian
+  one are missing, and sorting ignores `numeric` and `caseFirst`. This part is tested
+  on a computer, not on such a device.
+
 ## Date
 
 `ziran/javascript/date` is the complete `Date` class in portable C99. A program

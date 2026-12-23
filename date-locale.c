@@ -34,7 +34,7 @@ static Value formatDate(Value time, Value locales, Value options, Value fields) 
     engine_install();
     ready = 1;
   }
-  if (absent(zxv_locale(DATA_DEFAULTS, zx_array()))) {
+  if (absent(zxv_locale(DATA_DEFAULTS, zx_list("en")))) {
     return zone_fields(time, options);
   }
   int needs = (int)zx_number(fields);

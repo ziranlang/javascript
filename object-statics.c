@@ -22,22 +22,14 @@ static void installObjectStatics(void) {
   }
   add(zxv_builtin(143), "assign", 2);
   add(zxv_builtin(147), "create", 2);
-  add(zxv_builtin(149), "defineProperties", 2);
   add(zxv_builtin(148), "defineProperty", 3);
   add(zxv_builtin(138), "entries", 1);
   add(zxv_builtin(150), "freeze", 1);
   add(zxv_builtin(145), "getOwnPropertyDescriptor", 2);
-  add(zxv_builtin(146), "getOwnPropertyDescriptors", 1);
-  add(zxv_builtin(137), "getOwnPropertyNames", 1);
-  add(zxv_builtin(132), "getOwnPropertySymbols", 1);
   add(zxv_builtin(103), "getPrototypeOf", 1);
-  add(zxv_builtin(142), "groupBy", 2);
   add(zxv_builtin(153), "isExtensible", 1);
-  add(zxv_builtin(154), "isFrozen", 1);
-  add(zxv_builtin(155), "isSealed", 1);
   add(zxv_builtin(21), "keys", 1);
   add(zxv_builtin(152), "preventExtensions", 1);
-  add(zxv_builtin(151), "seal", 1);
   add(zxv_builtin(156), "setPrototypeOf", 2);
   add(zxv_builtin(136), "values", 1);
   done = 1;

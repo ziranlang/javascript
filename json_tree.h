@@ -3,12 +3,9 @@
  * without another call per value. Included by json.c only. */
 
 typedef struct {
-  const unsigned char *in;
-  unsigned char *out;
-  uint32_t at, used, room;
+  ZxJsonTree bytes; /* the tree read and the text written */
   const char *gap;
   int gap_size, indented, depth;
-  int owned; /* OUT came from malloc */
   uint32_t left[DEPTH];
   unsigned char record[DEPTH], filled[DEPTH];
 } TreeText;
@@ -16,37 +13,16 @@ typedef struct {
 static TreeText tree_state;
 static unsigned char tree_text_block[ZX_TREE_BLOCK];
 
-static int tree_room(TreeText *t, uint32_t size) {
-  if (t->room - t->used >= size) {
-    return 1;
-  }
-  uint32_t room = t->room * 2 > t->used + size ? t->room * 2 : t->used + size;
-  if (room > 0x7fffffffu) {
-    return 0;
-  }
-  unsigned char *out = realloc(t->owned ? t->out : NULL, room);
-  if (!out) {
-    return 0;
-  }
-  if (!t->owned) {
-    memcpy(out, t->out, t->used);
-  }
-  t->out = out;
-  t->room = room;
-  t->owned = 1;
-  return 1;
-}
-
-/* SIZE bytes of text at T->at, quoted and escaped. The bytes end with zeros up to
+/* SIZE bytes of text at T->bytes.at, quoted and escaped. The bytes end with zeros up to
  * the next multiple of four, and four more can always be read. */
 static int tree_quote(TreeText *t, uint32_t size) {
-  const unsigned char *in = t->in + t->at;
-  t->at += (size + 3) & ~3u;
-  if (!tree_room(t, size + 32)) {
+  const unsigned char *in = t->bytes.in + t->bytes.at;
+  t->bytes.at += (size + 3) & ~3u;
+  if (!zx_json_tree_room(&t->bytes, size + 32)) {
     return 0;
   }
-  unsigned char *out = t->out;
-  uint32_t used = t->used, room = t->room, at = 0;
+  unsigned char *out = t->bytes.out;
+  uint32_t used = t->bytes.used, room = t->bytes.room, at = 0;
   out[used++] = '"';
   while (at < size) {
     uint32_t four = *(const uint32_t *)(in + at);
@@ -68,12 +44,12 @@ static int tree_quote(TreeText *t, uint32_t size) {
     unsigned c = in[at++];
     if (c < 32 || c == '"' || c == '\\') {
       if (room - used < size - at + 32) {
-        t->used = used;
-        if (!tree_room(t, size - at + 256)) {
+        t->bytes.used = used;
+        if (!zx_json_tree_room(&t->bytes, size - at + 256)) {
           return 0;
         }
-        out = t->out;
-        room = t->room;
+        out = t->bytes.out;
+        room = t->bytes.room;
       }
       used += (uint32_t)put_escape(out + used, c);
     } else {
@@ -82,18 +58,18 @@ static int tree_quote(TreeText *t, uint32_t size) {
   }
   used -= at > size ? at - size : 0;
   out[used++] = '"';
-  t->used = used;
+  t->bytes.used = used;
   return 1;
 }
 
 static int tree_line(TreeText *t, int depth) {
-  if (!tree_room(t, (uint32_t)(depth * t->gap_size) + 32)) {
+  if (!zx_json_tree_room(&t->bytes, (uint32_t)(depth * t->gap_size) + 32)) {
     return 0;
   }
-  t->out[t->used++] = '\n';
+  t->bytes.out[t->bytes.used++] = '\n';
   for (int i = 0; i < depth; i++) {
-    memcpy(t->out + t->used, t->gap, (size_t)t->gap_size);
-    t->used += (uint32_t)t->gap_size;
+    memcpy(t->bytes.out + t->bytes.used, t->gap, (size_t)t->gap_size);
+    t->bytes.used += (uint32_t)t->gap_size;
   }
   return 1;
 }
@@ -105,7 +81,7 @@ enum { TREE_FAILED, TREE_DONE, TREE_FRACTION };
 static int tree_document(TreeText *t) {
   uint32_t *left = t->left;
   unsigned char *record = t->record, *filled = t->filled;
-  const unsigned char *in = t->in;
+  const unsigned char *in = t->bytes.in;
   int depth = t->depth;
   for (;;) {
     while (depth && !left[depth - 1]) {
@@ -113,10 +89,10 @@ static int tree_document(TreeText *t) {
       if (filled[depth] && t->indented && !tree_line(t, depth)) {
         return TREE_FAILED;
       }
-      if (!tree_room(t, 8)) {
+      if (!zx_json_tree_room(&t->bytes, 8)) {
         return TREE_FAILED;
       }
-      t->out[t->used++] = record[depth] ? '}' : ']';
+      t->bytes.out[t->bytes.used++] = record[depth] ? '}' : ']';
       if (!depth) {
         return TREE_DONE;
       }
@@ -125,49 +101,49 @@ static int tree_document(TreeText *t) {
       uint32_t name = 0;
       left[depth - 1]--;
       if (record[depth - 1]) {
-        name = t->at;
-        t->at += 4 + (((*(const uint32_t *)(in + name) >> 3) + 3) & ~3u);
+        name = t->bytes.at;
+        t->bytes.at += 4 + (((*(const uint32_t *)(in + name) >> 3) + 3) & ~3u);
         /* A field that is undefined has no member. */
-        if (!*(const uint32_t *)(in + t->at)) {
-          t->at += 4;
+        if (!*(const uint32_t *)(in + t->bytes.at)) {
+          t->bytes.at += 4;
           continue;
         }
       }
-      if (!tree_room(t, 8)) {
+      if (!zx_json_tree_room(&t->bytes, 8)) {
         return TREE_FAILED;
       }
       if (filled[depth - 1]) {
-        t->out[t->used++] = ',';
+        t->bytes.out[t->bytes.used++] = ',';
       }
       filled[depth - 1] = 1;
       if (t->indented && !tree_line(t, depth)) {
         return TREE_FAILED;
       }
       if (record[depth - 1]) {
-        uint32_t value = t->at;
-        t->at = name + 4;
+        uint32_t value = t->bytes.at;
+        t->bytes.at = name + 4;
         if (!tree_quote(t, *(const uint32_t *)(in + name) >> 3)) {
           return TREE_FAILED;
         }
-        t->at = value;
-        t->out[t->used++] = ':';
+        t->bytes.at = value;
+        t->bytes.out[t->bytes.used++] = ':';
         if (t->indented) {
-          t->out[t->used++] = ' ';
+          t->bytes.out[t->bytes.used++] = ' ';
         }
       }
     }
-    if (!tree_room(t, 64)) {
+    if (!zx_json_tree_room(&t->bytes, 64)) {
       return TREE_FAILED;
     }
-    uint32_t head = *(const uint32_t *)(in + t->at), kind = head & 7;
-    unsigned char *out = t->out + t->used;
-    t->at += 4;
+    uint32_t head = *(const uint32_t *)(in + t->bytes.at), kind = head & 7;
+    unsigned char *out = t->bytes.out + t->bytes.used;
+    t->bytes.at += 4;
     if (kind == ZX_TREE_TEXT) {
       if (!tree_quote(t, head >> 3)) {
         return TREE_FAILED;
       }
     } else if (kind == ZX_TREE_INTEGER) {
-      t->used += (uint32_t)put_whole(out, (int32_t)head >> 3);
+      t->bytes.used += (uint32_t)put_whole(out, (int32_t)head >> 3);
     } else if (kind == ZX_TREE_NUMBER) {
       t->depth = depth;
       return TREE_FRACTION;
@@ -175,10 +151,10 @@ static int tree_document(TreeText *t) {
       const char *word = head >> 3 == 3 ? "true" : head >> 3 == 2 ? "false" : "null";
       *(uint32_t *)out = *(const uint32_t *)word;
       out[4] = 'e';
-      t->used += head >> 3 == 2 ? 5 : 4;
+      t->bytes.used += head >> 3 == 2 ? 5 : 4;
     } else {
       *out = kind == ZX_TREE_RECORD ? '{' : '[';
-      t->used++;
+      t->bytes.used++;
       left[depth] = head >> 3;
       record[depth] = kind == ZX_TREE_RECORD;
       filled[depth] = 0;
@@ -192,31 +168,32 @@ static int tree_document(TreeText *t) {
 
 static int tree_start(TreeText *t, const unsigned char *tree, uint32_t size,
                       const char *gap, int gap_size) {
-  t->in = tree;
-  t->out = tree_text_block;
-  t->at = t->used = 0;
+  t->bytes.in = tree;
+  t->bytes.out = tree_text_block;
+  t->bytes.at = t->bytes.used = 0;
   t->depth = 0;
-  t->room = ZX_TREE_BLOCK;
+  t->bytes.room = ZX_TREE_BLOCK;
   t->gap = gap;
   t->gap_size = gap_size;
   t->indented = gap_size > 0;
-  t->owned = 0;
-  return size < 1000 || tree_room(t, size) ? tree_document(t) : TREE_FAILED;
+  t->bytes.owned = 0;
+  return size < 1000 || zx_json_tree_room(&t->bytes, size) ? tree_document(t)
+                                                           : TREE_FAILED;
 }
 
 /* The number the document stopped at. There is room for it. */
 static void tree_fraction(TreeText *t) {
-  double value = *(const double *)(t->in + t->at);
-  t->at += 8;
+  double value = *(const double *)(t->bytes.in + t->bytes.at);
+  t->bytes.at += 8;
   if (!isfinite(value)) {
-    memcpy(t->out + t->used, "null", 4);
-    t->used += 4;
+    memcpy(t->bytes.out + t->bytes.used, "null", 4);
+    t->bytes.used += 4;
     return;
   }
   char *text = zxv_utf8(zxv_to_string(zxv_number(value)));
   uint32_t size = (uint32_t)strlen(text);
-  memcpy(t->out + t->used, text, size);
-  t->used += size;
+  memcpy(t->bytes.out + t->bytes.used, text, size);
+  t->bytes.used += size;
   free(text);
 }
 
@@ -248,10 +225,10 @@ static int tree_stringify(Value value, const char *gap, int gap_size, Value *tex
     free(bytes);
   }
   if (state == TREE_DONE) {
-    *text = zxv_string_from_utf8(tree_state.out, tree_state.used);
+    *text = zxv_string_from_utf8(tree_state.bytes.out, tree_state.bytes.used);
   }
-  if (tree_state.owned) {
-    free(tree_state.out);
+  if (tree_state.bytes.owned) {
+    free(tree_state.bytes.out);
   }
   return state == TREE_DONE;
 }

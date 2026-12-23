@@ -568,9 +568,34 @@ static Value error_string(Value unused, Value args) {
   return zx_length(message) ? joined(joined(name, zx(": ")), message) : name;
 }
 
-static Value no_stack(Value unused, Value args) {
+static Value stack_getter(Value unused, Value args) {
   (void)unused;
-  (void)args;
+  Value target = zx_get(args, 0);
+  if (!object(target)) {
+    type_error("Error.prototype.stack requires that 'this' be an Object");
+  }
+  Value stack = zx_truth(zxv_call1(ENGINE_IS_ERROR, target))
+                    ? zxv_call2(engine_own, target, zx("stack"))
+                    : zx_undefined();
+  return zxv_same(stack, zx_undefined()) ? stack : zx_get(stack, "value");
+}
+
+/* An object that extends an error gets a stack of its own. */
+static Value stack_setter(Value unused, Value args) {
+  (void)unused;
+  Value target = zx_get(args, 0);
+  Value stack = zx_length(args) > 1 ? zx_get(args, 1) : zx_undefined();
+  if (!object(target) || !zxv_is_string(stack) ||
+      zxv_same(target, zxv_kind_parent(zx(KIND_ERROR)))) {
+    type_error("Error.prototype.stack takes an object and a text");
+  }
+  if (zxv_same(zxv_call2(engine_own, target, zx("stack")), zx_undefined())) {
+    zxv_define_property(
+        target, zx("stack"),
+        zx_props("value", stack, "writable", 1, "enumerable", 1, "configurable", 1));
+  } else {
+    zxv_set(target, zx("stack"), stack);
+  }
   return zx_undefined();
 }
 
@@ -596,9 +621,11 @@ static void add_error_text(Value it) {
 }
 
 static void add_error_stack(Value it) {
+  Value none = zx_undefined();
   zxv_define_property(
       it, zx("stack"),
-      zx_props("get", zxv_bind_receiver(no_stack, zx_undefined(), zx("stack"), zx(0)),
+      zx_props("get", zxv_bind_receiver(stack_getter, none, zx("get stack"), zx(0)),
+               "set", zxv_bind_receiver(stack_setter, none, zx("set stack"), zx(1)),
                "configurable", 1));
 }
 

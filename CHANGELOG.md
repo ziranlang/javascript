@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An object that extends an error can be given a `stack` of its own.
 - `arguments` makes the arguments object of a function, which the runner made before, now with its iterator.
 - `object` has eight functions of `Object` that the runner had: `groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols`.
 - `map`, `slice` and the like give an array of the calling realm for one from another realm.

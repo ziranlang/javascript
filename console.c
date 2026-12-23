@@ -615,7 +615,10 @@ static Value inspect(const Inspection *how, Value value, int depth) {
     double time = date ? zx_number(zx_method(value, "getTime")) : NAN;
     shape.base =
         time == time ? zx_method(value, "toISOString") : zx_method(value, "toString");
-    if (!zxv_equal(shape.constructor, state)) {
+    /* A program that never asks for a pattern's class has a parent without it. */
+    int unnamed = !date && zx_equal(shape.constructor, "Object") &&
+                  !zx_truth(own_property(parent_of(value), zx("constructor")));
+    if (!unnamed && !zxv_equal(shape.constructor, state)) {
       shape.base =
           zx_join(shape_prefix(&shape, date ? "Date" : "RegExp", zx("")), shape.base);
     }

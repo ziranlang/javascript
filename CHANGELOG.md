@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `arguments` makes the arguments object of a function, which the runner made before, now with its iterator.
 - `object` has eight functions of `Object` that the runner had: `groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols`.
 - `map`, `slice` and the like give an array of the calling realm for one from another realm.
 - `object` has an installer for each of `Object.fromEntries`, `Object.is`, `Object.hasOwn` and the accessor methods, so a program gets only those that it names.

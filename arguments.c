@@ -19,15 +19,15 @@ static Value argumentsObject(Value list) {
   for (int i = 0; i < count; i++) {
     zx_set(it, zx_text(zx(i)), zx_get(list, i));
   }
-  zxv_define_property(
+  define_builtin_property(
       it, zx("length"),
       zx_props("value", count, "writable", 1, "enumerable", 0, "configurable", 1));
-  zxv_define_property(
+  define_builtin_property(
       it, zx("callee"),
       zx_props("get", denied, "set", denied, "enumerable", 0, "configurable", 0));
-  zxv_define_property(it, iterator_key,
-                      zx_props("value", zx_get(list, "values"), "writable", 1,
-                               "enumerable", 0, "configurable", 1));
+  define_builtin_property(it, iterator_key,
+                          zx_props("value", zx_get(list, "values"), "writable", 1,
+                                   "enumerable", 0, "configurable", 1));
   /* Object.prototype.toString answers with this name. */
   zxv_call(ENGINE_STATE_SET, zx_list(it, key, "Arguments", zx_undefined()));
   return it;

@@ -1,6 +1,13 @@
 /* Shared ECMAScript conversion, iterator closing and method descriptors. */
 #include "builtins.h"
 
+/* Built-in descriptors must not inherit user-defined fields from Object.prototype.
+ * Use only after Object.prototype itself has been constructed. */
+static void define_builtin_property(Value target, Value key, Value descriptor) {
+  zxv_set_prototype(descriptor, zx_null());
+  zxv_define_property(target, key, descriptor);
+}
+
 static int object(Value value) {
   int type = zxv_value_type(value);
   if (type == ZXV_ARRAY || type == ZXV_OBJECT || type == ZXV_FUNCTION ||

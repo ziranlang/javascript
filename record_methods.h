@@ -126,10 +126,10 @@ static Value value_of(Value unused, Value args) {
 
 static void add_record_methods(Value it) {
   engine_install();
-  METHOD(it, "hasOwnProperty", 1, has_own_property);
-  METHOD(it, "isPrototypeOf", 1, is_prototype_of);
-  METHOD(it, "propertyIsEnumerable", 1, property_is_enumerable);
-  METHOD(it, "toLocaleString", 0, to_locale_string);
-  METHOD(it, "toString", 0, object_to_string);
-  METHOD(it, "valueOf", 0, value_of);
+  BIND_METHOD(bootstrap_hidden, it, "hasOwnProperty", 1, has_own_property);
+  BIND_METHOD(bootstrap_hidden, it, "isPrototypeOf", 1, is_prototype_of);
+  BIND_METHOD(bootstrap_hidden, it, "propertyIsEnumerable", 1, property_is_enumerable);
+  BIND_METHOD(bootstrap_hidden, it, "toLocaleString", 0, to_locale_string);
+  BIND_METHOD(bootstrap_hidden, it, "toString", 0, object_to_string);
+  BIND_METHOD(bootstrap_hidden, it, "valueOf", 0, value_of);
 }

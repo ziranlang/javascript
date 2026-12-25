@@ -34,13 +34,20 @@ static Value symbol_key(Value name) {
   return zxv_call1(ENGINE_WELL_KNOWN_SYMBOL, name);
 }
 
-static void hidden(Value target, Value key, Value value) {
+/* Changing a descriptor's prototype itself asks for Object.prototype. During
+ * its construction there is no parent to inherit fields from yet. */
+static void bootstrap_hidden(Value target, Value key, Value value) {
   zxv_define_property(target, key,
                       zx_props("value", value, "writable", 1, "configurable", 1));
 }
 
+static void hidden(Value it, Value key, Value value) {
+  define_builtin_property(it, key,
+                          zx_props("value", value, "writable", 1, "configurable", 1));
+}
+
 static void fixed(Value target, Value key, Value value) {
-  zxv_define_property(target, key, zx_props("value", value, "configurable", 1));
+  define_builtin_property(target, key, zx_props("value", value, "configurable", 1));
 }
 
 static void tag(Value target, Value name) {
@@ -72,7 +79,8 @@ static void add_methods(Value target, Value kind) {
     Value name = zx_get(methods, i), function = zx_get(methods, i + 2);
     if (zx_number(zx_get(methods, i + 1)) == METHOD_SIZE) {
       fixed(function, zx("name"), joined(zx("get "), name));
-      zxv_define_property(target, name, zx_props("get", function, "configurable", 1));
+      define_builtin_property(target, name,
+                              zx_props("get", function, "configurable", 1));
     } else {
       hidden(target, name, function);
     }
@@ -85,9 +93,12 @@ static void named(Value function, Value name, int length) {
 }
 
 /* The engine needs the C function's own name at each binding. */
+#define BIND_METHOD(install, target, name, length, function)                           \
+  install((target), zx(name),                                                          \
+          zxv_bind_receiver(function, zx_undefined(), zx(name), zx(length)))
+
 #define METHOD(target, name, length, function)                                         \
-  hidden((target), zx(name),                                                           \
-         zxv_bind_receiver(function, zx_undefined(), zx(name), zx(length)))
+  BIND_METHOD(hidden, target, name, length, function)
 
 static Value receiver_of(Value args) {
   return zx_get(args, 0);
@@ -95,7 +106,6 @@ static Value receiver_of(Value args) {
 
 #include "plain_methods.h"
 #include "record_methods.h"
-
 #include "function_methods.h"
 
 /* Records. */
@@ -137,7 +147,7 @@ static void add_parent_access(Value it) {
 static Value recordParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
-  hidden(it, zx("constructor"), ENGINE_OBJECT);
+  bootstrap_hidden(it, zx("constructor"), ENGINE_OBJECT);
   add_parent_access(it);
   add_record_methods(it);
   return it;
@@ -223,22 +233,23 @@ static Value set_iterator_tag(Value key, Value args) {
   if (!object(it) || zxv_same(it, zxv_kind_parent(zx(KIND_ITERATOR)))) {
     type_error("invalid Iterator prototype setter receiver");
   }
-  zxv_define_property(it, key,
-                      zx_props("value", zx_get(args, 1), "writable", 1, "enumerable", 1,
-                               "configurable", 1));
+  define_builtin_property(it, key,
+                          zx_props("value", zx_get(args, 1), "writable", 1,
+                                   "enumerable", 1, "configurable", 1));
   return zx_undefined();
 }
 
 static void add_iterator_tag(Value it) {
   Value key = symbol_key(zx("toStringTag"));
-  zxv_define_property(it, key,
-                      zx_props("get",
-                               zxv_bind_receiver(iterator_tag, zx_undefined(),
-                                                 zx("get [Symbol.toStringTag]"), zx(0)),
-                               "set",
-                               zxv_bind_receiver(set_iterator_tag, key,
-                                                 zx("set [Symbol.toStringTag]"), zx(1)),
-                               "configurable", 1));
+  define_builtin_property(
+      it, key,
+      zx_props("get",
+               zxv_bind_receiver(iterator_tag, zx_undefined(),
+                                 zx("get [Symbol.toStringTag]"), zx(0)),
+               "set",
+               zxv_bind_receiver(set_iterator_tag, key, zx("set [Symbol.toStringTag]"),
+                                 zx(1)),
+               "configurable", 1));
 }
 
 static Value iteratorParent(Value kind) {
@@ -325,7 +336,7 @@ static Value function_maker(Value parent, Value body, Value name) {
   Value maker =
       zxv_is_closure(body) ? call(ENGINE_WRAP, body, zx(0), zx(2), zx(1)) : body;
   named(maker, name, 1);
-  zxv_define_property(
+  define_builtin_property(
       maker, zx("prototype"),
       zx_props("value", parent, "writable", 0, "enumerable", 0, "configurable", 0));
   return maker;
@@ -337,13 +348,14 @@ static Value functionParent(Value kind) {
   Value compile = engine_function((int)zx_number(kind), zx("compile"));
   hidden(it, zx("constructor"), function_maker(it, compile, zx("Function")));
   Value deny = zxv_bind_receiver(restricted, none, zx(""), zx(0));
-  zxv_define_property(it, zx("caller"),
-                      zx_props("get", deny, "set", deny, "configurable", 1));
-  zxv_define_property(it, zx("arguments"),
-                      zx_props("get", deny, "set", deny, "configurable", 1));
+  define_builtin_property(it, zx("caller"),
+                          zx_props("get", deny, "set", deny, "configurable", 1));
+  define_builtin_property(it, zx("arguments"),
+                          zx_props("get", deny, "set", deny, "configurable", 1));
   Value inherits = engine_function((int)zx_number(kind), zx("inherits"));
   named(inherits, zx("[Symbol.hasInstance]"), 1);
-  zxv_define_property(it, symbol_key(zx("hasInstance")), zx_props("value", inherits));
+  define_builtin_property(it, symbol_key(zx("hasInstance")),
+                          zx_props("value", inherits));
   add_function_methods(it);
   return it;
 }
@@ -450,8 +462,8 @@ static Value species(Value unused, Value args) {
 static void add_species(Value constructor) {
   Value getter =
       zxv_bind_receiver(species, zx_undefined(), zx("get [Symbol.species]"), zx(0));
-  zxv_define_property(constructor, symbol_key(zx("species")),
-                      zx_props("get", getter, "configurable", 1));
+  define_builtin_property(constructor, symbol_key(zx("species")),
+                          zx_props("get", getter, "configurable", 1));
 }
 
 static int one_of(Value name, Value names) {
@@ -472,7 +484,7 @@ static void add_view_members(Value it, Value constructor, Value kind) {
   for (int i = 0; i < zx_length(methods); i += 3) {
     Value name = zx_get(methods, i), function = zx_get(methods, i + 2);
     if (one_of(name, accessors)) {
-      zxv_define_property(it, name, zx_props("get", function, "configurable", 1));
+      define_builtin_property(it, name, zx_props("get", function, "configurable", 1));
     } else if (!zx_equal(name, "construct") && !zx_equal(name, "kind")) {
       hidden(one_of(name, own) ? constructor : it, name, function);
     }
@@ -482,7 +494,7 @@ static void add_view_members(Value it, Value constructor, Value kind) {
 static void link_constructor(Value it, Value constructor, Value name, int length) {
   fixed(constructor, zx("name"), name);
   fixed(constructor, zx("length"), zx(length));
-  zxv_define_property(
+  define_builtin_property(
       constructor, zx("prototype"),
       zx_props("value", it, "writable", 0, "enumerable", 0, "configurable", 0));
   hidden(it, zx("constructor"), constructor);
@@ -528,8 +540,8 @@ static Value viewParent(Value kind) {
   add_species(constructor);
   Value getter = zxv_bind_receiver(view_tag, engine_function(KIND_VIEW, zx("kind")),
                                    zx("get [Symbol.toStringTag]"), zx(0));
-  zxv_define_property(it, symbol_key(zx("toStringTag")),
-                      zx_props("get", getter, "configurable", 1));
+  define_builtin_property(it, symbol_key(zx("toStringTag")),
+                          zx_props("get", getter, "configurable", 1));
   call(ENGINE_METHOD_DEFINE, zx(METHOD_VALUES + 64), zx("values"), zx(0),
        zx_undefined());
   add_view_members(it, constructor, kind);
@@ -549,8 +561,9 @@ static Value numericParent(Value kind) {
   if (width) {
     zxv_set_prototype(constructor,
                       zx_get(zxv_kind_parent(zx(KIND_VIEW)), "constructor"));
-    zxv_define_property(constructor, zx("BYTES_PER_ELEMENT"), zx_props("value", width));
-    zxv_define_property(it, zx("BYTES_PER_ELEMENT"), zx_props("value", width));
+    define_builtin_property(constructor, zx("BYTES_PER_ELEMENT"),
+                            zx_props("value", width));
+    define_builtin_property(it, zx("BYTES_PER_ELEMENT"), zx_props("value", width));
   } else {
     tag(it, view_name(which));
     if (!zx_equal(view_name(which), "DataView")) {
@@ -604,7 +617,7 @@ static Value stack_setter(Value unused, Value args) {
     type_error("Error.prototype.stack takes an object and a text");
   }
   if (zxv_same(zxv_call2(engine_own, target, zx("stack")), zx_undefined())) {
-    zxv_define_property(
+    define_builtin_property(
         target, zx("stack"),
         zx_props("value", stack, "writable", 1, "enumerable", 1, "configurable", 1));
   } else {
@@ -636,7 +649,7 @@ static void add_error_text(Value it) {
 
 static void add_error_stack(Value it) {
   Value none = zx_undefined();
-  zxv_define_property(
+  define_builtin_property(
       it, zx("stack"),
       zx_props("get", zxv_bind_receiver(stack_getter, none, zx("get stack"), zx(0)),
                "set", zxv_bind_receiver(stack_setter, none, zx("set stack"), zx(1)),

@@ -5,12 +5,12 @@
 - Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
 - `localeCompare`, `Intl.Collator` and formatting without a named language say when the computer has no language data.
 - `toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` of a date take every language and option. On a computer without language data they are English, in the right time zone.
-- `console.log` writes classes, dates, patterns, errors, typed arrays, weak collections, promises and values that hold themselves as Node does.
+- `console.log` writes classes, dates, patterns, errors, typed arrays, weak collections, promises and circular references on separate output streams.
 - `encoding` has `TextEncoder` and `TextDecoder` for UTF-8, UTF-16 and Windows-1252; `escape` has `escape` and `unescape`.
 - `Error.captureStackTrace` gives an object a `stack` that ends before a function.
 - What `JSON.parse` says about a wrong text names the sign, its place and the line, as V8 does.
 - An object that extends an error can be given a `stack` of its own.
-- `arguments` makes the arguments object of a function, which the runner made before, now with its iterator.
+- Strict `arguments` objects keep their iterator and accessors when `Object.prototype` contains descriptor fields.
 - `object` has eight functions of `Object` that the runner had: `groupBy`, `defineProperties`, `seal`, `isSealed`, `isFrozen`, `getOwnPropertyDescriptors`, `getOwnPropertyNames` and `getOwnPropertySymbols`.
 - `map`, `slice` and the like give an array of the calling realm for one from another realm.
 - `object` has an installer for each of `Object.fromEntries`, `Object.is`, `Object.hasOwn` and the accessor methods, so a program gets only those that it names.
@@ -49,41 +49,11 @@
 - `JSON.stringify` and `JSON.parse` are many times faster. Nesting beyond 512 levels raises a `RangeError`.
 - Own legacy object accessor definition and lookup in the portable Object adapter.
 - `JSON.stringify` raises an error for bytes that are not text instead of writing other characters.
-- Export console methods independently and install each requested method once.
-
-- Add portable console formatting, object inspection and separate standard streams.
-
-- Build Reflect argument lists without converting each index through exact digits.
-
-- Revoke a proxy through the engine's EXOTIC_REVOKE as well as its state, so
-  operations that never reach a trap, such as Array.isArray, also see the
-  revocation; the revoker forgets the proxy after its first call.
-- Own the Reflect namespace in portable C99 over strict engine object
-  operations: metadata, argument validation, property keys, receivers,
-  boolean results and argument lists. Math methods are no longer constructors.
-- Implement Proxy objects over the engine's delegating objects: trap
-  lookup, invariant checks, revocation, Proxy.revocable and the constructor.
-  Share descriptor records, ToPropertyKey, SameValue and argument lists
-  between the Reflect and Proxy adapters.
-
-- Format JSON numbers and numeric keys in the compatibility module with the
-  shared shortest-digit core; string assembly accepts only strings.
-  Export safe parsing and direct stringification for the pending C frontend
-  cutover to those same portable bodies.
-- Add an explicit portable JSON adapter with reviver source contexts, replacers,
-  gap conversion, raw JSON identity, boxed primitives and UTF-16 quoting.
-  Runtime and frontend integration remains pending.
-
-- Give `Math.random` its own callback and seed its generator on first use.
-  Other Math methods no longer require host entropy at installation.
-
-- Install Object.fromEntries, Object.hasOwn and Object.is once per realm.
-  Share conversion order, iterator close and method metadata with Math.
-- Own ECMAScript Math namespaces, constants, descriptors, argument conversions,
-  defaults, exceptional values and caller-owned random state in portable C99.
-  Share scalar arithmetic, exact numeric parsing and accumulation with ziran/math.
-- Preserve realm and package identity, bound/proxy receivers and exact sum
-  iterator closing. Verify source and saved-image behavior on interpreter,
-  native, portable Node and Chromium backends.
-- Provide direct `Math` and `Reflect` calls which still honour a replaced method.
-- `Math.pow` always returns the ordinary NaN.
+- Build Reflect argument lists faster and preserve receivers and property keys.
+- Proxy revocation also affects `Array.isArray` and releases the proxy reference.
+- Proxy traps, invariants and revocation share descriptor checks with Reflect.
+- JSON supports revivers with source context, replacers, raw JSON and UTF-16 quoting.
+- Seed `Math.random` on first use. Other Math methods need no host entropy.
+- Install `Object.fromEntries`, `Object.hasOwn` and `Object.is` once per realm.
+- Math and Reflect honor replaced methods and preserve receiver and realm identity.
+- Math methods are non-constructible and `Math.pow` returns an ordinary NaN.

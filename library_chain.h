@@ -20,7 +20,12 @@ enum {
   GET_MINUTE,
   GET_SECOND,
   GET_MS,
-  DAYS_IN_MONTH
+  DAYS_IN_MONTH,
+  WEEK,
+  QUARTER,
+  WEEKDAY,
+  CALENDAR_DATE,
+  EXTRA
 };
 
 static const char *const units[] = {"year",   "month",  "day",        "hour",
@@ -36,10 +41,83 @@ static int unit(Value name) {
       return k;
     }
   }
+  if (zx_equal(name, "week") || zx_equal(name, "weeks") || zx_equal(name, "w")) {
+    return WEEK;
+  }
+  if (zx_equal(name, "quarter") || zx_equal(name, "quarters") || zx_equal(name, "Q")) {
+    return QUARTER;
+  }
+  if (zx_equal(name, "date") || zx_equal(name, "D")) {
+    return CALENDAR_DATE;
+  }
   return -1;
 }
 
 static Value wrap(Value d, int utc);
+
+static Value extra_operation(Value d, int utc, int op, Value args);
+static void attach(Value result, Value d, int utc);
+
+static int missing(Value v) {
+  return zxv_value_type(v) == ZXV_UNDEFINED;
+}
+
+static int marked(Value v, const char *key) {
+  return zxv_value_type(v) == ZXV_OBJECT && zx_truth(zx_get(v, key));
+}
+
+static double weekday(Value d, int utc) {
+  return zx_number(utc ? zx_method(d, "getUTCDay") : zx_method(d, "getDay"));
+}
+
+static void edge(Value d, int k, int end, int utc) {
+  if (k == WEEK) {
+    double index = weekday(d, utc);
+    if (!DAYJS) {
+      index = fmod(index + 6, 7);
+    }
+    shift(d, DAY, (end ? 6 : 0) - index, utc);
+    k = DAY;
+  } else if (!DAYJS && k == QUARTER) {
+    shift(d, MONTH, (end ? 2 : 0) - fmod(part(d, MONTH, utc), 3), utc);
+    k = MONTH;
+  } else if (k == CALENDAR_DATE) {
+    k = DAY;
+  }
+  if (k >= YEAR && k <= MS) {
+    boundary(d, k, end, utc);
+  }
+}
+
+static void set_clock(Value d, int k, double value, int utc) {
+  double h = part(d, HOUR, utc), m = part(d, MINUTE, utc), s = part(d, SECOND, utc),
+         ms = part(d, MS, utc);
+  if (k == HOUR) {
+    h = value;
+  }
+  if (k == MINUTE) {
+    m = value;
+  }
+  if (k == SECOND) {
+    s = value;
+  }
+  if (k == MS) {
+    ms = value;
+  }
+  if (utc) {
+    zx_method(d, "setUTCHours", h, m, s, ms);
+  } else {
+    zx_method(d, "setHours", h, m, s, ms);
+  }
+}
+
+static double quantity(Value obj, const char *multiple, const char *single) {
+  Value v = zx_get(obj, multiple);
+  if (missing(v)) {
+    v = zx_get(obj, single);
+  }
+  return missing(v) ? 0 : zx_number(v);
+}
 
 static Value operation(Value context, Value args) {
   Value d = date_of(zx_get(context, 0)), arg = zx_get(args, 0);
@@ -53,7 +131,7 @@ static Value operation(Value context, Value args) {
     Value name = zx_get(args, 1);
     int k = unit(name);
     double n = sign * zx_number(arg);
-    if (zx_equal(name, "week") || zx_equal(name, "weeks") || zx_equal(name, "w")) {
+    if (k == WEEK) {
       k = DAY;
       n *= 7;
     }
@@ -72,7 +150,13 @@ static Value operation(Value context, Value args) {
           amounts[k] = sign * zx_number(v);
         }
       }
-      shift(d, MONTH, amounts[YEAR] * 12 + amounts[MONTH], utc);
+      amounts[MONTH] += 3 * sign * quantity(arg, "quarters", "quarter");
+      amounts[DAY] += 7 * sign * quantity(arg, "weeks", "week");
+      shift(d, MONTH, trunc(amounts[YEAR]) * 12 + trunc(amounts[MONTH]), utc);
+      amounts[MS] += 86400000 * ((amounts[YEAR] - trunc(amounts[YEAR])) * 365 +
+                                 (amounts[MONTH] - trunc(amounts[MONTH])) * 30 +
+                                 amounts[DAY] - trunc(amounts[DAY]));
+      amounts[DAY] = trunc(amounts[DAY]);
       for (int k = DAY; k <= MS; k++) {
         shift(d, k, amounts[k], utc);
       }
@@ -83,14 +167,15 @@ static Value operation(Value context, Value args) {
   case START:
   case END: {
     int k = unit(arg);
-    if (k >= YEAR && k <= DAY) {
-      boundary(d, k, op == END, utc);
-    }
+    edge(d, k, op == END, utc);
     break;
   }
   case FORMAT:
     if (!valid) {
       return zx(DAYJS ? "Invalid Date" : "Invalid DateTime");
+    }
+    if (DAYJS && missing(arg)) {
+      arg = zx("YYYY-MM-DDTHH:mm:ssZ");
     }
     return render(d, arg, DAYJS, utc);
   case DATE:
@@ -113,7 +198,10 @@ static Value operation(Value context, Value args) {
   case CLONE:
     break;
   default:
-    return zx(part(d, op - GET_YEAR, utc));
+    if (op >= GET_YEAR && op <= GET_MS && missing(arg)) {
+      return zx(part(d, op - GET_YEAR, utc));
+    }
+    return extra_operation(d, utc, op, args);
   }
   return wrap(d, utc);
 }
@@ -155,5 +243,6 @@ static Value wrap(Value d, int utc) {
            ziran_days_in_month((int)part(d, YEAR, utc), (int)part(d, MONTH, utc) + 1));
   }
 #endif
+  attach(result, d, utc);
   return result;
 }

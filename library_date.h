@@ -89,6 +89,9 @@ static void shift(Value d, int field, double n, int utc) {
 }
 
 static void boundary(Value d, int field, int end, int utc) {
+  if (!isfinite(millis(d))) {
+    return;
+  }
   if (field == YEAR) {
     if (utc) {
       zx_method(d, "setUTCMonth", end ? 11 : 0, 1);
@@ -103,12 +106,33 @@ static void boundary(Value d, int field, int end, int utc) {
       set_day(d, 0, utc);
     }
   }
-  int h = end ? 23 : 0, m = end ? 59 : 0, s = end ? 999 : 0;
-  if (utc) {
-    zx_method(d, "setUTCHours", h, m, m, s);
-  } else {
-    zx_method(d, "setHours", h, m, m, s);
+  if (field >= MS) {
+    return;
   }
+  int h = field >= HOUR ? (int)part(d, HOUR, utc) : end ? 23 : 0;
+  int m = field >= MINUTE ? (int)part(d, MINUTE, utc) : end ? 59 : 0;
+  int sec = field >= SECOND ? (int)part(d, SECOND, utc) : end ? 59 : 0;
+  int s = end ? 999 : 0;
+  if (utc) {
+    zx_method(d, "setUTCHours", h, m, sec, s);
+  } else {
+    zx_method(d, "setHours", h, m, sec, s);
+  }
+}
+
+static double offset_minutes(Value d, int utc) {
+  return utc ? 0 : -zx_number(zx_method(d, "getTimezoneOffset"));
+}
+
+static Value padded(double n, int width) {
+  return zx_method(zx_method(zx(""), "concat", n), "padStart", width, "0");
+}
+
+static Value offset_text(Value d, int utc, int colon) {
+  double minutes = offset_minutes(d, utc);
+  return zx_method(zx(minutes < 0 ? "-" : "+"), "concat",
+                   padded(floor(fabs(minutes) / 60), 2), colon ? ":" : "",
+                   padded(fmod(fabs(minutes), 60), 2));
 }
 
 /* Numeric tokens have different case in the two pattern dialects. */
@@ -119,6 +143,14 @@ static Value render(Value d, Value pattern, int dayjs, int utc) {
     int c = zxv_char_code(pattern, i), start = i++;
     if (c == (dayjs ? (literal ? ']' : '[') : '\'')) {
       literal = !literal;
+      continue;
+    }
+    if (!literal && dayjs && c == 'Z') {
+      int compact = i < zx_length(pattern) && zxv_char_code(pattern, i) == 'Z';
+      if (compact) {
+        i++;
+      }
+      out = zx_method(out, "concat", offset_text(d, utc, !compact));
       continue;
     }
     int field = c == (dayjs ? 'Y' : 'y')   ? YEAR
@@ -141,7 +173,7 @@ static Value render(Value d, Value pattern, int dayjs, int utc) {
     if (field == YEAR && width == 2) {
       n = fmod(n, 100);
     }
-    Value text = zx_method(zx_method(zx(""), "concat", n), "padStart", width, "0");
+    Value text = padded(n, width);
     out = zx_method(out, "concat", text);
   }
   return out;

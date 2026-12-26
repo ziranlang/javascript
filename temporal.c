@@ -521,7 +521,8 @@ static void temporal_round(int kind, IsoTime *t, int64_t step, Value mode,
   if (kind == T_ZONED && t->region && step == NS_DAY) {
     IsoTime start = *t;
     iso_midnight(&start);
-    if (temporal_round_up(mode, 0, 0, iso_elapsed(start, *t), iso_day_boundaries(*t))) {
+    int64_t elapsed = iso_elapsed(start, *t);
+    if (temporal_round_up(mode, 0, 0, elapsed, iso_day_boundaries(*t)) && elapsed) {
       start.date = iso_date(iso_day(start.date) + 1);
       iso_midnight(&start);
     }
@@ -793,6 +794,17 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
   if (kind == T_ZONED) {
     if (largest < 4 && !iso_same_zone(start, end)) {
       temporal_range("calendar differences require the same time zone");
+    }
+    if (start.region && largest == 3 && smallest >= 4) {
+      int direction = temporal_compare(iso_utc(end), iso_utc(start));
+      int64_t rest;
+      int days = duration_whole_days(start, end, direction, &rest);
+      int64_t step = temporal_round_step(smallest, increment);
+      Span rounded = duration_round_ns(span_of(0, since ? -rest : rest), step,
+                                       absent(mode) ? zx("trunc") : mode);
+      TemporalDuration d = duration_balance(rounded, 4);
+      d.fields[3] = since ? -days : days;
+      return temporal_create(T_DURATION, &d);
     }
     if (largest >= 4) {
       start = iso_utc(start);

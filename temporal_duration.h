@@ -355,14 +355,15 @@ static Span duration_relative_ns(const TemporalDuration *d, DurationRelative rel
   }
   end.date =
       iso_add_months(start.date, (int64_t)d->fields[0] * 12 + (int64_t)d->fields[1]);
-  if (relative.zoned && start.region && (unit < 0 || unit >= 4)) {
+  if (relative.zoned && start.region && (unit < 0 || unit >= 3)) {
     int64_t calendar_days = (int64_t)d->fields[2] * 7 + (int64_t)d->fields[3];
     end.date = iso_date(iso_day(end.date) + calendar_days);
     if (duration_largest(d) < 4) {
       iso_compatible(&end);
     }
-    Span date_span = span_of(iso_day(end.date) - iso_day(start.date),
-                             (start.offset - end.offset) * NS_SECOND);
+    Span date_span =
+        span_of(iso_day(end.date) - iso_day(start.date),
+                end.time - start.time + (start.offset - end.offset) * NS_SECOND);
     return span_add(date_span, duration_ns(d, 4));
   }
   Span ns = duration_ns(d, 2);
@@ -413,11 +414,49 @@ static int duration_compare(const TemporalDuration *a, const TemporalDuration *b
   return span_compare(left, right);
 }
 
+/* Calendar days keep the original wall clock. The remaining hours are
+ * measured between instants, including both occurrences of a folded hour. */
+static IsoTime duration_day_anchor(IsoTime start, int days) {
+  if (days) {
+    start.date = iso_date(iso_day(start.date) + days);
+    iso_compatible(&start);
+  }
+  iso_utc(start);
+  return start;
+}
+
+static int duration_whole_days(IsoTime start, IsoTime end, int sign, int64_t *rest) {
+  int days = iso_day(end.date) - iso_day(start.date);
+  *rest = iso_elapsed(duration_day_anchor(start, days), end);
+  while (days && sign * *rest < 0) {
+    days -= sign;
+    *rest = iso_elapsed(duration_day_anchor(start, days), end);
+  }
+  return days;
+}
+
 static Value duration_total(const TemporalDuration *d, Value options) {
   DurationRelative relative =
       duration_relative(zxv_is_string(options) ? zx_undefined() : options);
   int unit = temporal_required_unit(options, "unit");
   Span nanos = duration_relative_ns(d, relative, unit);
+  if (unit == 3 && relative.zoned && relative.start.region) {
+    IsoTime start = relative.start, end = start;
+    end.date = iso_date(iso_day(start.date) + nanos.days);
+    iso_shift(&end, nanos.ns - start.offset * NS_SECOND);
+    iso_project(&end);
+    int direction = span_sign(nanos) < 0 ? -1 : 1;
+    int64_t rest;
+    int days = duration_whole_days(start, end, direction, &rest);
+    IsoTime anchor = duration_day_anchor(start, days);
+    IsoTime next = duration_day_anchor(start, days + direction);
+    int64_t length = direction * iso_elapsed(anchor, next);
+    if (length <= 0) {
+      temporal_range("invalid calendar day length");
+    }
+    SpanCount count = {0, (uint64_t)abs(days)};
+    return zxv_number(direction * span_ratio(count, direction * rest, length) + 0.0);
+  }
   if (unit >= 2) {
     SpanQuotient parts = span_divide(nanos, temporal_sizes[unit]);
     return zxv_number(

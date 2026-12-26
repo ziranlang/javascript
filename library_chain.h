@@ -205,8 +205,7 @@ static Value operation(Value context, Value args) {
   return wrap(d, utc);
 }
 
-static Value wrap(Value d, int utc) {
-  Value result = zx_object();
+static Value initialize_chain(Value result, Value d, int utc) {
   double t = millis(d);
 #define METHOD(NAME, OP)                                                               \
   zx_set(result, NAME, zxv_bind_method(operation, zx_list(t, utc, OP)))
@@ -244,4 +243,8 @@ static Value wrap(Value d, int utc) {
 #endif
   attach(result, d, utc);
   return result;
+}
+
+static Value wrap(Value d, int utc) {
+  return initialize_chain(zx_object(), d, utc);
 }

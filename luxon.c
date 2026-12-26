@@ -1,5 +1,6 @@
 #define DAYJS 0
 #include "library_chain.h"
+#include "luxon_formats.h"
 
 enum {
   GET = EXTRA,
@@ -368,5 +369,7 @@ static void zx_module_init(void) {
   FACTORY("max", MAXIMUM);
   FACTORY("isDateTime", IS_DATETIME);
   FACTORY("invalid", INVALID);
+  install_formats(api);
+  zxv_export("VERSION", zx("3.6.1"));
   zxv_export("DateTime", api);
 }

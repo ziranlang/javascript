@@ -113,7 +113,22 @@ static Value extra_operation(Value d, int utc, int op, Value args) {
   return wrap(d, 0);
 }
 
+/* Plugins can replace $d and explicitly refresh the cached calendar fields. */
+static Value refresh(Value parse, Value args) {
+  Value self = zx_get(args, 0);
+  Value d =
+      zx_truth(parse) ? as_date(zx_get(zx_get(args, 1), "date")) : zx_get(self, "$d");
+  initialize_chain(self, d, 0);
+  return zx_undefined();
+}
+
 static void attach(Value result, Value d, int utc) {
+  static const char *const cache[] = {"$y", "$M", "$D", "$H", "$m", "$s", "$ms"};
+  zx_set(result, "$d", d);
+  for (int k = YEAR; k <= MS; k++) {
+    zx_set(result, cache[k], part(d, k, utc));
+  }
+  zx_set(result, "$W", weekday(d, utc));
   double t = millis(d);
   zxv_set_prototype(result, zx_get(extension_class, "prototype"));
   zx_set(result, "$isDayjsObject", zx_bool(1));
@@ -154,7 +169,10 @@ static Value dayjs(Value mode, Value args) {
 static void zx_module_init(void) {
   init_dates();
   factory = zxv_bind_method(dayjs, zx_undefined());
-  extension_class = zx_props("prototype", zx_object());
+  Value proto = zx_object();
+  zx_set(proto, "parse", zxv_bind_receiver(refresh, zx_bool(1), zx("parse"), zx(1)));
+  zx_set(proto, "init", zxv_bind_receiver(refresh, zx_bool(0), zx("init"), zx(0)));
+  extension_class = zx_props("prototype", proto);
   Value months = zx_array(), days = zx_array();
   for (int i = 0; i < 12; i++) {
     zx_set(months, i, english_months[i]);

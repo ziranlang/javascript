@@ -62,9 +62,20 @@ static int iso_same_zone(IsoTime a, IsoTime b) {
   return a.utc == b.utc && a.offset == b.offset;
 }
 
+/* The system clock supplies the current offset and zone name directly.
+ * Read its transition table only when projecting another instant or wall time. */
+static void iso_load_zone(IsoTime *t) {
+  if (absent(zx_get(t->zone, "at"))) {
+    char key[128];
+    t->zone =
+        temporal_zone_data(temporal_ascii(zx_get(t->zone, "key"), key, sizeof key));
+  }
+}
+
 /* Project UTC fields into the selected zone. */
 static void iso_project(IsoTime *t) {
   if (t->region) {
+    iso_load_zone(t);
     t->offset = (int)zone_offset(&t->zone, iso_seconds(*t));
   }
   iso_shift(t, t->offset * NS_SECOND);
@@ -86,6 +97,7 @@ static void iso_wall(IsoTime *t, Value disambiguation, int supplied, int64_t ns,
     iso_project(t);
     return;
   }
+  iso_load_zone(t);
   double local = iso_seconds(*t), first, last;
   int count = ziran_zone_instants(local, zone_offset, &t->zone, &first, &last);
   if (supplied && !named(mode, "ignore")) {

@@ -1079,6 +1079,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
       return zx_null();
     }
     int next = named(direction, "next");
+    iso_load_zone(&t);
     double seconds = iso_seconds(t) - t.offset;
     double at =
         tz_transition(t.zone, seconds + (!next && t.time % NS_SECOND ? 1 : 0), next);
@@ -1385,18 +1386,27 @@ static Value temporal_now(Value context, Value call) {
     return temporal_create(kind, &t);
   }
   Value zone = zx_get(call, 1);
-  if (kind == T_ZONE_ID || absent(zone)) {
+  if (kind == T_ZONE_ID) {
+    Value name;
+    zone_option(zx_undefined(), &name);
+    return name;
+  }
+  if (absent(zone)) {
     t.offset = -60 * integer(zx_get(zxv_local_time(seconds), "offset"));
-    t.utc = !t.offset;
+    iso_shift(&t, t.offset * NS_SECOND);
+    if (kind == T_ZONED) {
+      Value name;
+      zone_option(zx_undefined(), &name);
+      t.utc = named(name, "UTC");
+      if (!t.utc) {
+        t.region = 1;
+        t.zone = zx_props("key", name);
+      }
+    }
   } else {
     iso_set_zone(&t, zone);
+    iso_project(&t);
   }
-  if (kind == T_ZONE_ID) {
-    char offset[16];
-    iso_offset_text(offset, t.offset);
-    return zx(t.utc ? "UTC" : offset);
-  }
-  iso_project(&t);
   if (kind != T_ZONED) {
     t.region = t.utc = t.offset = 0;
     if (kind == T_DATE) {

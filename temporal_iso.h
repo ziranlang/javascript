@@ -30,7 +30,8 @@ typedef struct {
 typedef struct {
   IsoDate date;
   int64_t time;
-  int offset, utc, gregory;
+  int offset, utc, gregory, region;
+  Value zone;
 } IsoTime;
 
 static void temporal_range(const char *message) {
@@ -81,16 +82,20 @@ static Value temporal_string_option(Value options, const char *key) {
   return zx_text(v);
 }
 
-static void temporal_disambiguation(Value options) {
+static Value temporal_disambiguation(Value options) {
   Value mode = temporal_string_option(options, "disambiguation");
   if (!absent(mode) && !named(mode, "compatible") && !named(mode, "earlier") &&
       !named(mode, "later") && !named(mode, "reject")) {
     temporal_range("invalid disambiguation");
   }
+  return mode;
 }
 
-static Value temporal_zone_options(Value options) {
-  temporal_disambiguation(options);
+static Value temporal_zone_options(Value options, Value *choice) {
+  Value disambiguation = temporal_disambiguation(options);
+  if (choice) {
+    *choice = disambiguation;
+  }
   Value mode = temporal_string_option(options, "offset");
   if (!absent(mode) && !named(mode, "use") && !named(mode, "ignore") &&
       !named(mode, "prefer") && !named(mode, "reject")) {
@@ -168,8 +173,11 @@ static void iso_shift(IsoTime *t, int64_t delta) {
   t->time = time - days * NS_DAY;
 }
 
+#include "temporal_zone.h"
+
 static IsoTime iso_utc(IsoTime t) {
-  iso_shift(&t, -t.offset * NS_MINUTE);
+  t.region = 0;
+  iso_shift(&t, -t.offset * NS_SECOND);
   int day = iso_day(t.date);
   if (day < -100000000 || (day == 100000000 && t.time)) {
     temporal_range("instant outside the Temporal range");
@@ -180,11 +188,14 @@ static IsoTime iso_utc(IsoTime t) {
 }
 
 /* Both endpoints must be instants, even for a fixed-offset day. */
-static void iso_day_boundaries(IsoTime t) {
-  t.time = 0;
+static int64_t iso_day_boundaries(IsoTime t) {
+  IsoTime start = t;
+  iso_midnight(&start);
+  iso_utc(start);
+  t.date = iso_date(iso_day(t.date) + 1);
+  iso_midnight(&t);
   iso_utc(t);
-  iso_shift(&t, NS_DAY);
-  iso_utc(t);
+  return iso_elapsed(start, t);
 }
 
 /* Nanoseconds since 1970 as a BigInt, through its decimal text. */
@@ -254,24 +265,34 @@ static int64_t iso_offset_ns(const char **text, int allow_seconds) {
   return sign * (h * NS_HOUR + m * NS_MINUTE + subminute);
 }
 
+static void iso_zone_syntax(const char *id);
+
 static void iso_zone(IsoTime *t, const char *id) {
-  t->utc = iso_identifier(id, "utc") || iso_identifier(id, "etc/utc");
+  t->region = 0;
+  t->utc = iso_identifier(id, "utc");
   if (t->utc) {
     t->offset = 0;
     return;
   }
   if (*id != '+' && *id != '-') {
-    temporal_range("Temporal supports UTC and numeric offsets");
+    iso_zone_syntax(id);
+    t->zone = temporal_zone_data(id);
+    t->region = 1;
+    t->offset = 0;
+    return;
   }
-  t->offset = (int)(iso_offset_ns(&id, 0) / NS_MINUTE);
+  t->offset = (int)(iso_offset_ns(&id, 0) / NS_SECOND);
   if (*id) {
     temporal_range("invalid time zone");
   }
 }
 
 static void iso_offset_text(char *s, int offset) {
-  snprintf(s, 16, "%c%02d:%02d", offset < 0 ? '-' : '+', abs(offset) / 60,
-           abs(offset) % 60);
+  snprintf(s, 16, "%c%02d:%02d", offset < 0 ? '-' : '+', abs(offset) / 3600,
+           abs(offset) / 60 % 60);
+  if (offset % 60) {
+    snprintf(s + 6, 10, ":%02d", abs(offset) % 60);
+  }
 }
 
 static int64_t iso_fraction(const char **p) {
@@ -325,7 +346,7 @@ static int64_t iso_clock(const char **text) {
 /* UTC and fixed-offset zones have one possible offset at every wall time.
  * Only "use" lets a conflicting timestamp offset determine the instant. */
 static void iso_resolve_offset(IsoTime *t, int64_t ns, Value mode) {
-  int64_t delta = t->offset * NS_MINUTE - ns;
+  int64_t delta = t->offset * NS_SECOND - ns;
   if (named(mode, "use")) {
     iso_shift(t, delta);
     return;
@@ -442,7 +463,7 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
   } else if (has_offset) {
     const char *offset = p;
     offset_ns = iso_offset_ns(&p, 1);
-    t.offset = (int)(offset_ns / NS_MINUTE);
+    t.offset = (int)(offset_ns / NS_SECOND);
     /* Hours and minutes take at most six characters, as in +07:00. */
     offset_seconds = p - offset > 6;
   }
@@ -512,9 +533,12 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
     temporal_range("sub-minute precision in a fixed-offset zone");
   }
   if (kind == T_ZONED) {
-    Value mode = temporal_zone_options(options);
+    Value choice;
+    Value mode = temporal_zone_options(options, &choice);
     if (exact_utc) {
-      iso_shift(&t, t.offset * NS_MINUTE);
+      iso_project(&t);
+    } else if (t.region) {
+      iso_wall(&t, choice, has_offset, offset_ns, mode, !offset_seconds);
     } else if (has_offset) {
       iso_resolve_offset(&t, offset_ns, mode);
     }
@@ -551,6 +575,8 @@ static void iso_set_zone(IsoTime *t, Value zone) {
     IsoTime source = temporal_time(zone);
     t->offset = source.offset;
     t->utc = source.utc;
+    t->region = source.region;
+    t->zone = source.zone;
     return;
   }
   char text[512];
@@ -559,6 +585,8 @@ static void iso_set_zone(IsoTime *t, Value zone) {
     IsoTime parsed = iso_parse(p, T_ZONE_ID, zx_undefined());
     t->offset = parsed.offset;
     t->utc = parsed.utc;
+    t->region = parsed.region;
+    t->zone = parsed.zone;
   } else {
     iso_zone(t, p);
   }

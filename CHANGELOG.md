@@ -2,7 +2,7 @@
 ## Unreleased
 
 - Import date-fns, Day.js and Luxon for calendar arithmetic, date boundaries and numeric formatting.
-- Temporal dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
+- Temporal resolves named time zones and daylight saving transitions. Dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
 - Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
 - `localeCompare`, `Intl.Collator` and formatting without a named language say when the computer has no language data.

@@ -355,6 +355,16 @@ static Span duration_relative_ns(const TemporalDuration *d, DurationRelative rel
   }
   end.date =
       iso_add_months(start.date, (int64_t)d->fields[0] * 12 + (int64_t)d->fields[1]);
+  if (relative.zoned && start.region && (unit < 0 || unit >= 4)) {
+    int64_t calendar_days = (int64_t)d->fields[2] * 7 + (int64_t)d->fields[3];
+    end.date = iso_date(iso_day(end.date) + calendar_days);
+    if (duration_largest(d) < 4) {
+      iso_compatible(&end);
+    }
+    Span date_span = span_of(iso_day(end.date) - iso_day(start.date),
+                             (start.offset - end.offset) * NS_SECOND);
+    return span_add(date_span, duration_ns(d, 4));
+  }
   Span ns = duration_ns(d, 2);
   int days = iso_day(end.date) - iso_day(start.date);
   if (days) {

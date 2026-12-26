@@ -10,8 +10,8 @@
 #include "engine.h"
 #include "constructor.h"
 
-/* Temporal over ISO 8601 and Gregorian calendars, UTC and fixed offsets. Every object
- * keeps its fields as hidden state that only this module can read. */
+/* Temporal over ISO 8601 and Gregorian calendars, UTC, IANA zones and fixed offsets.
+ * Every object keeps its fields as hidden state that only this module can read. */
 enum {
   T_DATE,
   T_TIME,
@@ -73,6 +73,8 @@ static IsoTime temporal_time(Value value) {
                .offset = integer(zx_get(state, 5)),
                .utc = integer(zx_get(state, 6)),
                .gregory = integer(zx_get(state, 7))};
+  t.zone = zx_get(state, 8);
+  t.region = !absent(t.zone);
   return t;
 }
 
@@ -106,6 +108,9 @@ static Value temporal_create(int kind, const void *source) {
     state[count++] = zxv_number(t->offset);
     state[count++] = zxv_number(t->utc);
     state[count++] = zxv_number(kind != T_TIME && kind != T_INSTANT && t->gregory);
+    if (kind == T_ZONED && t->region) {
+      state[count++] = t->zone;
+    }
   }
   return zxv_invoke(state_set, zx_undefined(), state_key, zx(temporal_names[kind]),
                     zxv_array_from(state, (unsigned)count), zx_get(prototypes, kind));
@@ -311,7 +316,9 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
   if (t.gregory) {
     year = gregorian_year(era, era_year, year);
   }
-  Value mode = kind == T_ZONED ? temporal_zone_options(options) : zx_undefined();
+  Value choice;
+  Value mode =
+      kind == T_ZONED ? temporal_zone_options(options, &choice) : zx_undefined();
   int reject = temporal_reject(options);
   if (date) {
     supplied |= !absent(day) || !absent(month) || !absent(code) || !absent(year);
@@ -372,7 +379,11 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
     t.time = temporal_clock(clock, 6, reject, t.time);
   }
   if (kind == T_ZONED) {
-    if (!absent(offset)) {
+    if (t.region) {
+      iso_wall(&t, choice, base || !absent(offset),
+               absent(offset) ? t.offset * NS_SECOND : offset_ns,
+               base && absent(mode) ? zx("prefer") : mode, 0);
+    } else if (!absent(offset)) {
       iso_resolve_offset(&t, offset_ns, base && absent(mode) ? zx("prefer") : mode);
     }
     iso_utc(t);
@@ -389,7 +400,7 @@ static IsoTime temporal_convert(int kind, Value value, Value options) {
    * constraining. */
   if (source == kind) {
     if (kind == T_ZONED) {
-      temporal_zone_options(options);
+      temporal_zone_options(options, NULL);
     }
     temporal_reject(options);
     return temporal_time(value);
@@ -402,7 +413,7 @@ static IsoTime temporal_convert(int kind, Value value, Value options) {
       (source == T_DATE && kind == T_DATETIME)) {
     temporal_reject(options);
     IsoTime t = temporal_time(value);
-    t.utc = t.offset = 0;
+    t.region = t.utc = t.offset = 0;
     if (kind == T_DATE) {
       t.time = 0;
     } else if (kind == T_TIME) {
@@ -457,7 +468,7 @@ static Value temporal_new(int kind, const Value *args, int n) {
       t.gregory = temporal_calendar(temporal_arg(args, n, 2), 0);
       char id[512];
       iso_zone(&t, temporal_ascii(zone, id, sizeof id));
-      iso_shift(&t, t.offset * NS_MINUTE);
+      iso_project(&t);
     }
   } else if (kind == T_TIME) {
     t.time = temporal_clock(args, n, 1, 0);
@@ -507,6 +518,16 @@ static void temporal_round(int kind, IsoTime *t, int64_t step, Value mode,
   if (absent(mode)) {
     mode = zx(nearest ? "halfExpand" : "trunc");
   }
+  if (kind == T_ZONED && t->region && step == NS_DAY) {
+    IsoTime start = *t;
+    iso_midnight(&start);
+    if (temporal_round_up(mode, 0, 0, iso_elapsed(start, *t), iso_day_boundaries(*t))) {
+      start.date = iso_date(iso_day(start.date) + 1);
+      iso_midnight(&start);
+    }
+    *t = start;
+    return;
+  }
   int64_t lower = t->time / step, rem = t->time % step;
   int days = kind == T_INSTANT ? iso_day(t->date) : 0;
   int odd = (lower + (NS_DAY / step % 2) * days) & 1;
@@ -519,6 +540,9 @@ static void temporal_round(int kind, IsoTime *t, int64_t step, Value mode,
     t->time = (t->time + delta) % NS_DAY;
   } else {
     iso_shift(t, delta);
+    if (kind == T_ZONED && t->region) {
+      iso_wall(t, zx_undefined(), 1, t->offset * NS_SECOND, zx("prefer"), 0);
+    }
   }
   temporal_limit(kind, t);
   if (kind == T_ZONED || kind == T_INSTANT) {
@@ -596,12 +620,12 @@ static Value temporal_string(Value value, Value options) {
       Value zone = temporal_option(options, "timeZone");
       if (!absent(zone)) {
         iso_set_zone(&t, zone);
-        iso_shift(&t, t.offset * NS_MINUTE);
+        iso_project(&t);
         explicit_zone = 1;
       }
     }
   }
-  char out[112] = {0};
+  char out[640] = {0};
   size_t len = 0;
   show_calendar |= t.gregory && !named(calendar, "never");
   char suffix[24] = "";
@@ -634,14 +658,14 @@ static Value temporal_string(Value value, Value options) {
   }
   if (kind == T_INSTANT) {
     if (explicit_zone) {
-      iso_offset_text(out + len, t.offset);
+      iso_offset_text(out + len, iso_minute_offset(t.offset));
     } else {
       strcpy(out + len, "Z");
     }
   }
   if (kind == T_ZONED) {
     char offset[16];
-    iso_offset_text(offset, t.offset);
+    iso_offset_text(offset, iso_minute_offset(t.offset));
     Value display = temporal_option(options, "offset");
     if (absent(display) || named(display, "auto")) {
       len += snprintf(out + len, sizeof out - len, "%s", offset);
@@ -650,8 +674,11 @@ static Value temporal_string(Value value, Value options) {
     }
     Value name = temporal_option(options, "timeZoneName");
     if (absent(name) || named(name, "auto") || named(name, "critical")) {
+      char key[512];
+      const char *id = t.region ? temporal_ascii(zx_get(t.zone, "key"), key, sizeof key)
+                                : (t.utc ? "UTC" : offset);
       len += snprintf(out + len, sizeof out - len, "[%s%s]",
-                      named(name, "critical") ? "!" : "", t.utc ? "UTC" : offset);
+                      named(name, "critical") ? "!" : "", id);
     } else if (!named(name, "never")) {
       temporal_range("invalid timeZoneName");
     }
@@ -692,6 +719,21 @@ static IsoTime temporal_add(int kind, IsoTime t, const TemporalDuration *d,
   IsoDate anchor = iso_add_months(t.date, months);
   if (reject && kind != T_YEAR_MONTH && anchor.day != t.date.day) {
     temporal_range("day outside destination month");
+  }
+  if (kind == T_ZONED && t.region) {
+    // Calendar units keep the wall clock. Clock units measure elapsed time.
+    int64_t calendar_days = days - sign * ns.days;
+    if (months || calendar_days) {
+      t.date = iso_date(iso_day(anchor) + calendar_days);
+      iso_compatible(&t);
+    }
+    IsoTime instant = iso_utc(t);
+    t.date = iso_date(iso_day(instant.date) + sign * ns.days);
+    t.time = instant.time;
+    iso_shift(&t, rem);
+    iso_project(&t);
+    iso_utc(t);
+    return t;
   }
   if (kind != T_DATE && kind != T_YEAR_MONTH) {
     t.time += rem;
@@ -749,7 +791,7 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
     temporal_range("invalid difference units");
   }
   if (kind == T_ZONED) {
-    if (largest < 4 && (start.offset != end.offset || start.utc != end.utc)) {
+    if (largest < 4 && !iso_same_zone(start, end)) {
       temporal_range("calendar differences require the same time zone");
     }
     if (largest >= 4) {
@@ -937,7 +979,10 @@ static Value temporal_locale(int kind, Value self, Value locale, Value options) 
   if (kind == T_ZONED) {
     char offset[16];
     iso_offset_text(offset, t.offset);
-    zx_set(format, 3, t.utc ? zx("UTC") : zxv_concat(zx("GMT"), zx(offset)));
+    zx_set(format, 3,
+           t.region ? zx_get(t.zone, "key")
+           : t.utc  ? zx("UTC")
+                    : zxv_concat(zx("GMT"), zx(offset)));
     t = iso_utc(t);
   } else if (kind != T_INSTANT) {
     zx_set(format, 3, "UTC");
@@ -964,8 +1009,9 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
   IsoTime t = temporal_time(self);
   if (named(name, "equals")) {
     IsoTime b = temporal_from_iso(kind, arg);
-    return zxv_boolean(!temporal_compare(t, b) && t.gregory == b.gregory &&
-                       (kind != T_ZONED || (t.offset == b.offset && t.utc == b.utc)));
+    return zxv_boolean(
+        !temporal_compare(t, b) && t.gregory == b.gregory &&
+        (kind != T_ZONED || (iso_same_zone(t, b) && t.offset == b.offset)));
   }
   if (named(name, "since") || named(name, "until")) {
     IsoTime b = temporal_from_iso(kind, arg);
@@ -986,6 +1032,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
              (named(name, "toPlainDateTime") && kind == T_DATE)) {
     t.time = absent(arg) ? 0 : temporal_from_iso(T_TIME, arg).time;
     if (kind == T_ZONED) {
+      iso_compatible(&t);
       iso_utc(t);
     } else {
       kind = T_DATETIME;
@@ -1001,7 +1048,10 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     }
     iso_set_zone(&t, zone);
     if (kind == T_DATETIME) {
-      temporal_disambiguation(temporal_arg(args, n, 1));
+      Value choice = temporal_disambiguation(temporal_arg(args, n, 1));
+      iso_wall(&t, choice, 0, 0, zx_undefined(), 0);
+    } else {
+      iso_compatible(&t);
     }
     iso_utc(t);
     kind = T_ZONED;
@@ -1013,8 +1063,20 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     if (!named(direction, "next") && !named(direction, "previous")) {
       temporal_range("invalid transition direction");
     }
-    // Neither UTC nor fixed offsets have transitions.
-    return zx_null();
+    if (!t.region) {
+      return zx_null();
+    }
+    int next = named(direction, "next");
+    double seconds = iso_seconds(t) - t.offset;
+    double at =
+        tz_transition(t.zone, seconds + (!next && t.time % NS_SECOND ? 1 : 0), next);
+    if (!(fabs(at) <= 8640000000000.0)) {
+      return zx_null();
+    }
+    double days = floor(at / 86400);
+    t.date = iso_date((int64_t)days);
+    t.time = (int64_t)(at - days * 86400) * NS_SECOND;
+    iso_project(&t);
   } else if (named(name, "toPlainYearMonth")) {
     t.date.day = 1;
     kind = T_YEAR_MONTH;
@@ -1070,7 +1132,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     temporal_round(kind, &t, increment * temporal_sizes[unit],
                    direct ? zx_undefined() : temporal_option(arg, "roundingMode"), 1);
   } else if (named(name, "startOfDay")) {
-    t.time = 0;
+    iso_midnight(&t);
     iso_utc(t);
   } else if (named(name, "toInstant")) {
     kind = T_INSTANT;
@@ -1078,10 +1140,10 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
   } else if (named(name, "withTimeZone") || named(name, "toZonedDateTimeISO")) {
     t = iso_utc(t);
     iso_set_zone(&t, arg);
-    iso_shift(&t, t.offset * NS_MINUTE);
+    iso_project(&t);
     kind = T_ZONED;
   } else {
-    t.utc = t.offset = 0;
+    t.region = t.utc = t.offset = 0;
     if (named(name, "toPlainDate")) {
       kind = T_DATE;
       t.time = 0;
@@ -1171,8 +1233,7 @@ static Value temporal_field(int kind, Value self, Value key) {
     return zxv_number(365 + iso_leap(date.year));
   }
   if (named(key, "hoursInDay")) {
-    iso_day_boundaries(t);
-    return zxv_number(24);
+    return zxv_number((double)iso_day_boundaries(t) / NS_HOUR);
   }
   for (int i = 0; i < 6; i++) {
     if (named(key, temporal_clock_fields[i])) {
@@ -1180,9 +1241,12 @@ static Value temporal_field(int kind, Value self, Value key) {
     }
   }
   if (named(key, "offsetNanoseconds")) {
-    return zxv_number((double)(t.offset * NS_MINUTE));
+    return zxv_number((double)(t.offset * NS_SECOND));
   }
   if (named(key, "timeZoneId") || named(key, "offset")) {
+    if (named(key, "timeZoneId") && t.region) {
+      return zx_get(t.zone, "key");
+    }
     if (named(key, "timeZoneId") && t.utc) {
       return zx("UTC");
     }
@@ -1310,7 +1374,7 @@ static Value temporal_now(Value context, Value call) {
   }
   Value zone = zx_get(call, 1);
   if (kind == T_ZONE_ID || absent(zone)) {
-    t.offset = -integer(zx_get(zxv_local_time(seconds), "offset"));
+    t.offset = -60 * integer(zx_get(zxv_local_time(seconds), "offset"));
     t.utc = !t.offset;
   } else {
     iso_set_zone(&t, zone);
@@ -1320,9 +1384,9 @@ static Value temporal_now(Value context, Value call) {
     iso_offset_text(offset, t.offset);
     return zx(t.utc ? "UTC" : offset);
   }
-  iso_shift(&t, t.offset * NS_MINUTE);
+  iso_project(&t);
   if (kind != T_ZONED) {
-    t.utc = t.offset = 0;
+    t.region = t.utc = t.offset = 0;
     if (kind == T_DATE) {
       t.time = 0;
     }
@@ -1503,6 +1567,7 @@ static void installTemporal(void) {
 }
 
 static void zx_module_init(void) {
+  temporal_zones = zx_object();
   temporal_object = zx_undefined();
   zxv_export("getTemporal", zxv_callback(getTemporal));
   zxv_export("installTemporal", zxv_callback(installTemporal));

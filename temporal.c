@@ -53,6 +53,7 @@ static double number_of(Value value) {
   return to_number(value, primitive_key);
 }
 
+#include "date_text.h"
 #include "temporal_iso.h"
 static IsoTime temporal_from_iso(int, Value);
 static IsoTime temporal_bag(int, Value, Value, const IsoTime *, int *);
@@ -842,11 +843,93 @@ static Value temporal_duration_method(const TemporalDuration *d, Value name,
   return temporal_create(T_DURATION, &result);
 }
 
+/* Short English duration units, with the sign on the first displayed field. */
+static Value duration_locale(TemporalDuration d, int british) {
+  static const char *const units[] = {"yr",  "mth", "wk", "day", "hr",
+                                      "min", "sec", "ms", "μs",  "ns"};
+  char out[512];
+  size_t used = 0;
+  for (int i = 0; i < 10; i++) {
+    double value = d.fields[i];
+    if (value == 0) {
+      continue;
+    }
+    int plural = fabs(value) != 1 && (i < 4 || (british && i < 7));
+    int length =
+        snprintf(out + used, sizeof out - used, "%s%.0f %s%s", used ? ", " : "",
+                 used ? fabs(value) : value, units[i], plural ? "s" : "");
+    if (length < 0 || (size_t)length >= sizeof out - used) {
+      temporal_range("duration text too long");
+    }
+    used += length;
+  }
+  return zxv_string_from_utf8(out, used);
+}
+
+/* Reuse Date's default numeric date and clock patterns. Plain values keep
+ * their wall time, while an Instant needs the local offset at that instant. */
+static Value temporal_locale(int kind, Value self, Value locale) {
+  if (zxv_value_type(locale) == ZXV_ARRAY) {
+    locale = zx_get(locale, 0);
+  }
+  int style = named(locale, "en-GB")                          ? JS_DATE_GB
+              : named(locale, "de-DE") || named(locale, "de") ? JS_DATE_DE
+                                                              : JS_DATE_US;
+  int iso = named(locale, "en-US-u-ca-iso8601") || named(locale, "en-GB-u-ca-iso8601");
+  if (named(locale, "en-GB-u-ca-iso8601")) {
+    style = JS_DATE_GB;
+  }
+  if (kind == T_DURATION) {
+    return duration_locale(temporal_fields(self), style == JS_DATE_GB);
+  }
+  if (kind == T_MONTH_DAY || kind == T_YEAR_MONTH) {
+    if (!iso) {
+      temporal_range("mismatched calendars");
+    }
+    return temporal_string(self, zx_undefined());
+  }
+  IsoTime t = temporal_time(self);
+  if (kind == T_INSTANT) {
+    double seconds = iso_day(t.date) * 86400.0 + t.time / NS_SECOND;
+    iso_shift(&t, -integer(zx_get(zxv_local_time(seconds), "offset")) * NS_MINUTE);
+  }
+  double fields[] = {t.date.year,
+                     t.date.month - 1,
+                     t.date.day,
+                     t.time / NS_HOUR,
+                     t.time / NS_MINUTE % 60,
+                     t.time / NS_SECOND % 60,
+                     0};
+  char out[128];
+  size_t used = 0;
+  if (iso && kind != T_TIME) {
+    used = snprintf(out, sizeof out, "%04d-%02d-%02d%s", t.date.year, t.date.month,
+                    t.date.day, kind == T_DATE ? "" : ", ");
+  }
+  used +=
+      js_date_locale(fields, style, !iso && kind != T_TIME, kind != T_DATE, out + used);
+  if (kind == T_ZONED) {
+    if (!t.offset) {
+      used += snprintf(out + used, sizeof out - used, " %s", t.utc ? "UTC" : "GMT");
+    } else {
+      int minutes = abs(t.offset);
+      used += snprintf(out + used, sizeof out - used, " GMT%c%d",
+                       t.offset < 0 ? '-' : '+', minutes / 60);
+      if (minutes % 60) {
+        used += snprintf(out + used, sizeof out - used, ":%02d", minutes % 60);
+      }
+    }
+  }
+  return zxv_string_from_utf8(out, used);
+}
+
 static Value temporal_method(int kind, Value self, Value name, const Value *args,
                              int n) {
   Value arg = temporal_arg(args, n, 0);
-  if (named(name, "toString") || named(name, "toJSON") ||
-      named(name, "toLocaleString")) {
+  if (named(name, "toLocaleString")) {
+    return temporal_locale(kind, self, arg);
+  }
+  if (named(name, "toString") || named(name, "toJSON")) {
     return temporal_string(self, named(name, "toString") ? arg : zx_undefined());
   }
   if (named(name, "valueOf")) {

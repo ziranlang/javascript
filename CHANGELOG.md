@@ -1,5 +1,4 @@
 # Changelog
-
 ## Unreleased
 
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
@@ -42,7 +41,7 @@
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Short decimal texts become numbers many times faster.
 - The operators' rules for objects, strings, BigInts and symbols are a C module, linked only when a program can need it.
-- Supply `Temporal`, with exact totals and the standard function lengths and names.
+- `Temporal` supports exact totals, standard function lengths and names, localized numeric dates and clocks, and short English durations.
 - Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.
 - `Iterator` with its helpers, `concat`, `zip` and `zipKeyed` is a C module, linked only when used. Async iterators get `Symbol.asyncDispose` with the async stack.
 - Promises are a C module now: `then`, subclasses and the combinators run over neutral awaitables of the engine.

@@ -10,7 +10,7 @@
 #include "engine.h"
 #include "constructor.h"
 
-/* Temporal over the ISO 8601 calendar, UTC and fixed offsets. Every object
+/* Temporal over ISO 8601 and Gregorian calendars, UTC and fixed offsets. Every object
  * keeps its fields as hidden state that only this module can read. */
 enum {
   T_DATE,
@@ -37,13 +37,8 @@ static const int temporal_limits[] = {24, 60, 60, 1000, 1000, 1000};
 static Value state_key, state_set, state_get, make_bigint;
 static Value temporal_object, prototypes;
 
-static int absent(Value value) {
-  return zxv_value_type(value) == ZXV_UNDEFINED;
-}
-
-static int named(Value value, const char *name) {
-  return zxv_is_string(value) && zx_equal(value, name);
-}
+#include "locale_options.h"
+#include "locale_date.h"
 
 static int integer(Value value) {
   return (int)zx_number(value);
@@ -53,7 +48,6 @@ static double number_of(Value value) {
   return to_number(value, primitive_key);
 }
 
-#include "date_text.h"
 #include "temporal_iso.h"
 static IsoTime temporal_from_iso(int, Value);
 static IsoTime temporal_bag(int, Value, Value, const IsoTime *, int *);
@@ -77,7 +71,8 @@ static IsoTime temporal_time(Value value) {
                         integer(zx_get(state, 3))},
                .time = (int64_t)zx_number(zx_get(state, 4)),
                .offset = integer(zx_get(state, 5)),
-               .utc = integer(zx_get(state, 6))};
+               .utc = integer(zx_get(state, 6)),
+               .gregory = integer(zx_get(state, 7))};
   return t;
 }
 
@@ -110,6 +105,7 @@ static Value temporal_create(int kind, const void *source) {
     state[count++] = zxv_number((double)t->time);
     state[count++] = zxv_number(t->offset);
     state[count++] = zxv_number(t->utc);
+    state[count++] = zxv_number(kind != T_TIME && kind != T_INSTANT && t->gregory);
   }
   return zxv_invoke(state_set, zx_undefined(), state_key, zx(temporal_names[kind]),
                     zxv_array_from(state, (unsigned)count), zx_get(prototypes, kind));
@@ -135,20 +131,23 @@ static void temporal_limit(int kind, const IsoTime *t) {
   }
 }
 
-static void temporal_calendar(Value calendar, int allow_date) {
+static int temporal_calendar(Value calendar, int allow_date) {
   int source = temporal_kind(calendar);
   if (absent(calendar) ||
       (allow_date && (source == T_DATE || source == T_DATETIME || source == T_ZONED ||
                       source == T_YEAR_MONTH || source == T_MONTH_DAY))) {
-    return;
+    return absent(calendar) ? 0 : temporal_time(calendar).gregory;
   }
   char text[512];
   const char *s = temporal_ascii(calendar, text, sizeof text);
   if (iso_identifier(s, "iso8601")) {
-    return;
+    return 0;
+  }
+  if (iso_identifier(s, "gregory")) {
+    return 1;
   }
   if (!allow_date) {
-    temporal_range("only the ISO 8601 calendar is supported");
+    temporal_range("unsupported calendar");
   }
   int n = strcspn(s, "["), digits = strspn(s, "0123456789");
   int kind = T_TIME;
@@ -161,7 +160,7 @@ static void temporal_calendar(Value calendar, int allow_date) {
   } else if (digits >= 8 || (digits == 4 && s[4] == '-') || *s == '+' || *s == '-') {
     kind = T_DATE;
   }
-  iso_parse(s, kind, zx_undefined());
+  return iso_parse(s, kind, zx_undefined()).gregory;
 }
 
 static int temporal_reject(Value options) {
@@ -212,6 +211,26 @@ static Value temporal_number_field(Value bag, const char *key, int positive) {
   return absent(value) ? value : zxv_number(temporal_truncated(value, positive));
 }
 
+/* Gregorian years share ISO arithmetic, with 1 BCE at signed year zero. */
+static Value gregorian_year(Value era, Value era_year, Value year) {
+  if (absent(era) && absent(era_year)) {
+    return year;
+  }
+  if (absent(era) || absent(era_year)) {
+    type_error("era and eraYear must be paired");
+  }
+  double y = zx_number(era_year);
+  if (named(era, "bce") || named(era, "bc")) {
+    y = 1 - y;
+  } else if (!named(era, "ce") && !named(era, "ad")) {
+    temporal_range("unknown Gregorian era");
+  }
+  if (!absent(year) && zx_number(year) != y) {
+    temporal_range("year disagrees with eraYear");
+  }
+  return zxv_number(y);
+}
+
 /* PrepareCalendarFields reads and converts each property in lexicographic
  * order. Resolve required fields before constraining the calendar values. */
 static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime *base,
@@ -226,7 +245,7 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
       type_error("calendar and timeZone cannot be replaced by with");
     }
   } else if (kind != T_TIME) {
-    temporal_calendar(zx_get(value, "calendar"), 1);
+    t.gregory = temporal_calendar(zx_get(value, "calendar"), 1);
   }
   int date = kind != T_TIME;
   int time =
@@ -234,6 +253,9 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
   int zone = kind == T_ZONED || kind == T_RELATIVE;
   Value day = date && kind != T_YEAR_MONTH ? temporal_number_field(value, "day", 1)
                                            : zx_undefined();
+  Value era = t.gregory ? temporal_string_option(value, "era") : zx_undefined();
+  Value era_year =
+      t.gregory ? temporal_number_field(value, "eraYear", 0) : zx_undefined();
   Value clock[6];
   if (time) {
     const int order[] = {0, 4, 3, 1};
@@ -286,6 +308,9 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
     }
   }
   Value year = date ? temporal_number_field(value, "year", 0) : zx_undefined();
+  if (t.gregory) {
+    year = gregorian_year(era, era_year, year);
+  }
   Value mode = kind == T_ZONED ? temporal_zone_options(options) : zx_undefined();
   int reject = temporal_reject(options);
   if (date) {
@@ -429,7 +454,7 @@ static Value temporal_new(int kind, const Value *args, int n) {
       if (!zxv_is_string(zone)) {
         type_error("time zone identifier must be a string");
       }
-      temporal_calendar(temporal_arg(args, n, 2), 0);
+      t.gregory = temporal_calendar(temporal_arg(args, n, 2), 0);
       char id[512];
       iso_zone(&t, temporal_ascii(zone, id, sizeof id));
       iso_shift(&t, t.offset * NS_MINUTE);
@@ -457,11 +482,11 @@ static Value temporal_new(int kind, const Value *args, int n) {
     if (kind == T_DATETIME) {
       t.time = temporal_clock(args + 3, n - 3, 1, 0);
     }
-    temporal_calendar(temporal_arg(args, n,
-                                   kind == T_DATETIME ? 9
-                                   : md || ym         ? 2
-                                                      : 3),
-                      0);
+    t.gregory = temporal_calendar(temporal_arg(args, n,
+                                               kind == T_DATETIME ? 9
+                                               : md || ym         ? 2
+                                                                  : 3),
+                                  0);
   }
   return temporal_create(kind, &t);
 }
@@ -578,16 +603,19 @@ static Value temporal_string(Value value, Value options) {
   }
   char out[112] = {0};
   size_t len = 0;
-  const char *suffix = !show_calendar                ? ""
-                       : named(calendar, "critical") ? "[!u-ca=iso8601]"
-                                                     : "[u-ca=iso8601]";
+  show_calendar |= t.gregory && !named(calendar, "never");
+  char suffix[24] = "";
+  if (show_calendar) {
+    snprintf(suffix, sizeof suffix, "[%su-ca=%s]",
+             named(calendar, "critical") ? "!" : "", t.gregory ? "gregory" : "iso8601");
+  }
   if (kind != T_TIME) {
-    if (kind != T_MONTH_DAY || show_calendar) {
+    if (kind != T_MONTH_DAY || show_calendar || t.gregory) {
       int y = t.date.year;
       len = snprintf(out, sizeof out, y < 0 || y > 9999 ? "%+07d-" : "%04d-", y);
     }
     len += snprintf(out + len, sizeof out - len, "%02d", t.date.month);
-    if (kind != T_YEAR_MONTH || show_calendar) {
+    if (kind != T_YEAR_MONTH || show_calendar || t.gregory) {
       len += snprintf(out + len, sizeof out - len, "-%02d", t.date.day);
     }
     if (kind == T_DATE || kind == T_YEAR_MONTH || kind == T_MONTH_DAY) {
@@ -696,6 +724,9 @@ static int64_t temporal_round_step(int unit, Value increment) {
 
 static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value options,
                                  int since) {
+  if (start.gregory != end.gregory) {
+    temporal_range("calendar mismatch in Temporal difference");
+  }
   int smallest = kind == T_DATE ? 3 : kind == T_YEAR_MONTH ? 1 : 9;
   int largest = kind == T_INSTANT                      ? 6
                 : kind == T_YEAR_MONTH                 ? 0
@@ -866,68 +897,59 @@ static Value duration_locale(TemporalDuration d, int british) {
   return zxv_string_from_utf8(out, used);
 }
 
-/* Reuse Date's default numeric date and clock patterns. Plain values keep
- * their wall time, while an Instant needs the local offset at that instant. */
-static Value temporal_locale(int kind, Value self, Value locale) {
-  if (zxv_value_type(locale) == ZXV_ARRAY) {
-    locale = zx_get(locale, 0);
-  }
-  int style = named(locale, "en-GB")                          ? JS_DATE_GB
-              : named(locale, "de-DE") || named(locale, "de") ? JS_DATE_DE
-                                                              : JS_DATE_US;
-  int iso = named(locale, "en-US-u-ca-iso8601") || named(locale, "en-GB-u-ca-iso8601");
-  if (named(locale, "en-GB-u-ca-iso8601")) {
-    style = JS_DATE_GB;
-  }
+/* Plain fields are wall time. Format them in UTC so neither local offsets
+ * nor daylight saving changes shift the supplied hour or date. */
+static Value temporal_locale(int kind, Value self, Value locale, Value options) {
   if (kind == T_DURATION) {
-    return duration_locale(temporal_fields(self), style == JS_DATE_GB);
-  }
-  if (kind == T_MONTH_DAY || kind == T_YEAR_MONTH) {
-    if (!iso) {
-      temporal_range("mismatched calendars");
+    if (zxv_value_type(locale) == ZXV_ARRAY) {
+      locale = zx_get(locale, 0);
     }
-    return temporal_string(self, zx_undefined());
+    return duration_locale(temporal_fields(self), named(locale, "en-GB"));
   }
   IsoTime t = temporal_time(self);
-  if (kind == T_INSTANT) {
-    double seconds = iso_day(t.date) * 86400.0 + t.time / NS_SECOND;
-    iso_shift(&t, -integer(zx_get(zxv_local_time(seconds), "offset")) * NS_MINUTE);
+  int partial = kind == T_MONTH_DAY || kind == T_YEAR_MONTH;
+  int fields = kind == T_TIME              ? NEEDS_TIME
+               : kind == T_DATE || partial ? NEEDS_DATE
+                                           : NEEDS_DATE | NEEDS_TIME;
+  Value format =
+      date_format(locale, options, fields, fields | (kind == T_ZONED ? NEEDS_ZONE : 0));
+  Value calendar = zx_get(zx_get(format, 1), "calendar");
+  if ((partial || t.gregory) && !named(calendar, t.gregory ? "gregory" : "iso8601")) {
+    temporal_range("mismatched calendars");
   }
-  double fields[] = {t.date.year,
-                     t.date.month - 1,
-                     t.date.day,
-                     t.time / NS_HOUR,
-                     t.time / NS_MINUTE % 60,
-                     t.time / NS_SECOND % 60,
-                     0};
-  char out[128];
-  size_t used = 0;
-  if (iso && kind != T_TIME) {
-    used = snprintf(out, sizeof out, "%04d-%02d-%02d%s", t.date.year, t.date.month,
-                    t.date.day, kind == T_DATE ? "" : ", ");
-  }
-  used +=
-      js_date_locale(fields, style, !iso && kind != T_TIME, kind != T_DATE, out + used);
-  if (kind == T_ZONED) {
-    if (!t.offset) {
-      used += snprintf(out + used, sizeof out - used, " %s", t.utc ? "UTC" : "GMT");
-    } else {
-      int minutes = abs(t.offset);
-      used += snprintf(out + used, sizeof out - used, " GMT%c%d",
-                       t.offset < 0 ? '-' : '+', minutes / 60);
-      if (minutes % 60) {
-        used += snprintf(out + used, sizeof out - used, ":%02d", minutes % 60);
+  if (partial) {
+    // Restrict the resolved date pattern to the two fields the value owns.
+    Value skeleton = zx_get(format, 4);
+    char marks[64];
+    int used = 0;
+    for (int i = 0; i < zx_length(skeleton) && used < 63; i++) {
+      int c = zx_char_code(skeleton, i);
+      if (c == 'M' || c == 'L' || c == (kind == T_MONTH_DAY ? 'd' : 'y')) {
+        marks[used++] = (char)c;
       }
     }
+    marks[used] = 0;
+    if (!used) {
+      type_error("no matching date fields");
+    }
+    zx_set(format, 2, zxv_locale(DATA_PATTERN, zx_list(zx_get(format, 0), marks)));
   }
-  return zxv_string_from_utf8(out, used);
+  if (kind == T_ZONED) {
+    char offset[16];
+    iso_offset_text(offset, t.offset);
+    zx_set(format, 3, t.utc ? zx("UTC") : zxv_concat(zx("GMT"), zx(offset)));
+    t = iso_utc(t);
+  } else if (kind != T_INSTANT) {
+    zx_set(format, 3, "UTC");
+  }
+  return date_text(format, iso_day(t.date) * 86400000.0 + t.time / 1000000);
 }
 
 static Value temporal_method(int kind, Value self, Value name, const Value *args,
                              int n) {
   Value arg = temporal_arg(args, n, 0);
   if (named(name, "toLocaleString")) {
-    return temporal_locale(kind, self, arg);
+    return temporal_locale(kind, self, arg, temporal_arg(args, n, 1));
   }
   if (named(name, "toString") || named(name, "toJSON")) {
     return temporal_string(self, named(name, "toString") ? arg : zx_undefined());
@@ -942,7 +964,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
   IsoTime t = temporal_time(self);
   if (named(name, "equals")) {
     IsoTime b = temporal_from_iso(kind, arg);
-    return zxv_boolean(!temporal_compare(t, b) &&
+    return zxv_boolean(!temporal_compare(t, b) && t.gregory == b.gregory &&
                        (kind != T_ZONED || (t.offset == b.offset && t.utc == b.utc)));
   }
   if (named(name, "since") || named(name, "until")) {
@@ -959,7 +981,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     if (absent(arg)) {
       type_error("calendar is required");
     }
-    temporal_calendar(arg, 1);
+    t.gregory = temporal_calendar(arg, 1);
   } else if (named(name, "withPlainTime") ||
              (named(name, "toPlainDateTime") && kind == T_DATE)) {
     t.time = absent(arg) ? 0 : temporal_from_iso(T_TIME, arg).time;
@@ -1005,7 +1027,14 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
       type_error("expected date fields");
     }
     const char *key = kind == T_MONTH_DAY ? "year" : "day";
-    Value field = zx_get(arg, key);
+    Value field;
+    if (kind == T_MONTH_DAY && t.gregory) {
+      Value era = temporal_string_option(arg, "era");
+      Value era_year = temporal_number_field(arg, "eraYear", 0);
+      field = gregorian_year(era, era_year, temporal_number_field(arg, "year", 0));
+    } else {
+      field = zx_get(arg, key);
+    }
     if (absent(field)) {
       type_error("missing date field");
     }
@@ -1082,10 +1111,15 @@ static Value temporal_field(int kind, Value self, Value key) {
   IsoTime t = temporal_time(self);
   IsoDate date = t.date;
   if (named(key, "calendarId")) {
-    return zx("iso8601");
+    return t.gregory ? zx("gregory") : zx("iso8601");
   }
   if (named(key, "era") || named(key, "eraYear")) {
-    // ISO 8601 uses signed years and has no calendar eras.
+    if (t.gregory) {
+      if (named(key, "era")) {
+        return date.year > 0 ? zx("ce") : zx("bce");
+      }
+      return zxv_number(date.year > 0 ? date.year : 1 - date.year);
+    }
     return zx_undefined();
   }
   if (named(key, "year")) {

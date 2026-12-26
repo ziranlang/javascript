@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
   IsoDate date;
   int64_t time;
-  int offset, utc;
+  int offset, utc, gregory;
 } IsoTime;
 
 static void temporal_range(const char *message) {
@@ -492,7 +492,10 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
       }
       if (!calendar && kind != T_INSTANT && kind != T_TIME && kind != T_ZONE_ID &&
           !iso_identifier(part + 5, "iso8601")) {
-        temporal_range("only the ISO 8601 calendar is supported");
+        if (!iso_identifier(part + 5, "gregory")) {
+          temporal_range("unsupported calendar");
+        }
+        t.gregory = 1;
       }
       calendar = 1;
       critical_calendar = critical;

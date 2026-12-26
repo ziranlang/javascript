@@ -37,7 +37,7 @@ enum {
 };
 
 /* Which fields a call needs, and which it adds when none is given. */
-enum { NEEDS_DATE = 1, NEEDS_TIME = 2 };
+enum { NEEDS_DATE = 1, NEEDS_TIME = 2, NEEDS_ZONE = 4 };
 
 /* "+05:30" and similar, as the locale data names it; undefined otherwise. */
 static Value offset_zone(Value name, Value *report) {
@@ -218,6 +218,9 @@ static Value date_format(Value locales, Value options, int required, int default
   }
   calendar = resolve_key(&locale, "ca", calendar, NULL);
   digits = resolve_key(&locale, "nu", digits, NULL);
+  if ((defaults & NEEDS_ZONE) && !absent(option_of(options, "timeZone"))) {
+    type_error("ZonedDateTime already specifies a time zone");
+  }
   Value zone_name, zone = zone_option(options, &zone_name);
   Value tag = data_tag(&locale);
   int common = hour_letter(zxv_locale(DATA_PATTERN, zx_list(tag, "j")));
@@ -279,6 +282,9 @@ static Value date_format(Value locales, Value options, int required, int default
         !((required & NEEDS_TIME) && has_time)) {
       strcat(skeleton, defaults & NEEDS_DATE ? "yMd" : "");
       strcat(skeleton, defaults & NEEDS_TIME ? "jms" : "");
+      if ((defaults & NEEDS_ZONE) && !given) {
+        strcat(skeleton, "z");
+      }
     }
     for (char *mark = skeleton; *mark; mark++) {
       if (*mark == 'j') {
@@ -333,8 +339,33 @@ static double date_time_of(Value value) {
 }
 
 static Value format_date(Value format, double time) {
-  return zxv_locale(DATA_DATE, zx_list(zx_get(format, 0), zx_get(format, 2),
-                                       zx_get(format, 3), time));
+  Value zone = zx_get(format, 3);
+  Value result =
+      zxv_locale(DATA_DATE, zx_list(zx_get(format, 0), zx_get(format, 2), zone, time));
+  // Older English locale data extends night past midnight until 06:00.
+  // Node 26 starts morning at midnight. Use the formatter's local hour,
+  // keeping the run boundaries in sync for formatToParts as well.
+  Value record = zx_get(format, 1);
+  if (!absent(result) && !absent(zx_get(record, "dayPeriod")) &&
+      zx_equal(zxv_units(zx_get(record, "locale"), 0, 2), "en")) {
+    Value text = zx_get(result, 0), night = zx("at night");
+    int start = zxv_find(text, night, 0);
+    if (start >= 0) {
+      Value hour = plain_text(zxv_locale(DATA_DATE, zx_list("en-US", "H", zone, time)));
+      if (zx_number(hour) < 6) {
+        Value morning = zx("in the morning"), runs = zx_get(result, 1);
+        zx_set(result, 0, zxv_replace_all(text, night, morning));
+        int delta = zx_length(morning) - zx_length(night);
+        for (int i = 0; i < zx_length(runs); i += 3) {
+          int end = (int)zx_number(zx_get(runs, i));
+          if (end > start) {
+            zx_set(runs, i, end + delta);
+          }
+        }
+      }
+    }
+  }
+  return result;
 }
 
 /* One date as text has plain spaces, as programs that read it back expect. */

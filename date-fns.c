@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "library_date.h"
 
 static Value parseISO(Value input) {
@@ -66,9 +67,12 @@ EDGE(Minute, MINUTE)
 EDGE(Second, SECOND)
 
 #include "date_fns_calendar.h"
+#include "date_fns_interval.h"
+#include "date_fns_clock.h"
 
 static void zx_module_init(void) {
   init_dates();
+  fns_defaults = zx_object();
 #define EXPORT(N) zxv_export(#N, zxv_callback(N))
   EXPORT(parseISO);
   EXPORT(format);
@@ -243,4 +247,60 @@ static void zx_module_init(void) {
   zxv_export("min", zxv_callback(minimum_date));
   zxv_export("max", zxv_callback(maximum_date));
   zxv_export("formatDate", zxv_callback(format));
+  EXPORT(add);
+  EXPORT(addISOWeekYears);
+  EXPORT(areIntervalsOverlapping);
+  EXPORT(clamp);
+  EXPORT(closestIndexTo);
+  EXPORT(closestTo);
+  EXPORT(differenceInBusinessDays);
+  EXPORT(differenceInISOWeekYears);
+  EXPORT(differenceInMonths);
+  EXPORT(differenceInQuarters);
+  EXPORT(differenceInYears);
+  EXPORT(eachDayOfInterval);
+  EXPORT(eachHourOfInterval);
+  EXPORT(eachMinuteOfInterval);
+  EXPORT(eachMonthOfInterval);
+  EXPORT(eachQuarterOfInterval);
+  EXPORT(eachWeekOfInterval);
+  EXPORT(eachWeekendOfInterval);
+  EXPORT(eachWeekendOfMonth);
+  EXPORT(eachWeekendOfYear);
+  EXPORT(eachYearOfInterval);
+  EXPORT(getOverlappingDaysInIntervals);
+  EXPORT(interval);
+  EXPORT(intervalToDuration);
+  EXPORT(milliseconds);
+  EXPORT(set);
+  EXPORT(setISOWeekYear);
+  EXPORT(setWeekYear);
+  EXPORT(sub);
+  EXPORT(subISOWeekYears);
+  EXPORT(constructFrom);
+  EXPORT(constructNow);
+  EXPORT(endOfToday);
+  EXPORT(endOfTomorrow);
+  EXPORT(endOfYesterday);
+  EXPORT(getDefaultOptions);
+  EXPORT(isFuture);
+  EXPORT(isPast);
+  EXPORT(isThisHour);
+  EXPORT(isThisISOWeek);
+  EXPORT(isThisMinute);
+  EXPORT(isThisMonth);
+  EXPORT(isThisQuarter);
+  EXPORT(isThisSecond);
+  EXPORT(isThisWeek);
+  EXPORT(isThisYear);
+  EXPORT(isToday);
+  EXPORT(isTomorrow);
+  EXPORT(isYesterday);
+  EXPORT(roundToNearestHours);
+  EXPORT(roundToNearestMinutes);
+  EXPORT(setDefaultOptions);
+  EXPORT(startOfToday);
+  EXPORT(startOfTomorrow);
+  EXPORT(startOfYesterday);
+  EXPORT(transpose);
 }

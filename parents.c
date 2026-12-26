@@ -73,7 +73,17 @@ static Value engine_function(int kind, Value name) {
   return zx_undefined();
 }
 
+static Value method_descriptor(void) {
+  /* Property definition consumes the fields synchronously. Reuse a private
+   * descriptor with no inherited keys throughout this installation. */
+  Value descriptor =
+      zx_props("value", zx_undefined(), "writable", 1, "configurable", 1);
+  zxv_set_prototype(descriptor, zx_null());
+  return descriptor;
+}
+
 static void add_methods(Value target, Value kind) {
+  Value descriptor = method_descriptor();
   Value methods = zxv_kind_methods(kind);
   for (int i = 0; i < zx_length(methods); i += 3) {
     Value name = zx_get(methods, i), function = zx_get(methods, i + 2);
@@ -82,7 +92,8 @@ static void add_methods(Value target, Value kind) {
       define_builtin_property(target, name,
                               zx_props("get", function, "configurable", 1));
     } else {
-      hidden(target, name, function);
+      zx_set(descriptor, "value", function);
+      zxv_define_property(target, name, descriptor);
     }
   }
 }
@@ -466,27 +477,22 @@ static void add_species(Value constructor) {
                           zx_props("get", getter, "configurable", 1));
 }
 
-static int one_of(Value name, Value names) {
-  for (int i = 0; i < zx_length(names); i++) {
-    if (zxv_same(name, zx_get(names, i))) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /* Gives the constructor its own functions and IT all others. */
 static void add_view_members(Value it, Value constructor, Value kind) {
-  Value own = zx_list("from", "of", "fromBase64", "fromHex");
-  Value accessors = zx_list("buffer", "byteLength", "byteOffset", "length", "detached",
-                            "growable", "resizable", "maxByteLength");
+  Value descriptor = method_descriptor();
   Value methods = zxv_kind_methods(kind);
   for (int i = 0; i < zx_length(methods); i += 3) {
     Value name = zx_get(methods, i), function = zx_get(methods, i + 2);
-    if (one_of(name, accessors)) {
+    if (zx_equal(name, "buffer") || zx_equal(name, "byteLength") ||
+        zx_equal(name, "byteOffset") || zx_equal(name, "length") ||
+        zx_equal(name, "detached") || zx_equal(name, "growable") ||
+        zx_equal(name, "resizable") || zx_equal(name, "maxByteLength")) {
       define_builtin_property(it, name, zx_props("get", function, "configurable", 1));
     } else if (!zx_equal(name, "construct") && !zx_equal(name, "kind")) {
-      hidden(one_of(name, own) ? constructor : it, name, function);
+      int own = zx_equal(name, "from") || zx_equal(name, "of") ||
+                zx_equal(name, "fromBase64") || zx_equal(name, "fromHex");
+      zx_set(descriptor, "value", function);
+      zxv_define_property(own ? constructor : it, name, descriptor);
     }
   }
 }

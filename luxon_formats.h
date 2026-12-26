@@ -79,3 +79,23 @@ static void install_formats(Value api) {
     zx_set(api, presets[i].name, preset(presets[i].flags));
   }
 }
+
+static Value option(Value opts, const char *key, Value otherwise) {
+  if (zxv_value_type(opts) != ZXV_OBJECT) {
+    return otherwise;
+  }
+  Value v = zx_get(opts, key);
+  return missing(v) ? otherwise : v;
+}
+
+static Value dt_formatter(Value locale, Value opts, int utc) {
+  if (missing(opts)) {
+    opts = preset(F_DATE);
+  }
+  Value result = zx_object();
+  zxv_set_prototype(result, opts);
+  if (utc) {
+    zx_set(result, "timeZone", "UTC");
+  }
+  return zx_method(lux_intl, "DateTimeFormat", locale, result);
+}

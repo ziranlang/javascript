@@ -1,6 +1,8 @@
 #define DAYJS 0
 #include "library_chain.h"
 #include "luxon_formats.h"
+#include "builtins.h"
+#include "luxon_zones.h"
 
 enum {
   GET = EXTRA,
@@ -20,7 +22,8 @@ enum {
   TEXT,
   SQL_TIME,
   SQL_STAMP,
-  RFC2822
+  RFC2822,
+  UNTIL
 };
 
 enum {
@@ -120,7 +123,11 @@ static Value build_fields(Value fields, int utc, int setting, Value d, int posit
   return d;
 }
 
-static Value create(Value mode, Value args) {
+static Value dt_now(void) {
+  return date_of(zx_call(zx_get(lux_settings, "now")));
+}
+
+static Value create_date(Value mode, Value args) {
   int kind = zx_number(mode);
   Value input = zx_get(args, 0), opts = zx_get(args, 1);
   int utc = zxv_value_type(opts) == ZXV_OBJECT && use_utc(zx_get(opts, "zone"));
@@ -141,9 +148,9 @@ static Value create(Value mode, Value args) {
   case MAKE_LOCAL:
   case MAKE_UTC:
     utc = kind == MAKE_UTC;
-    return wrap(build_fields(args, utc, 0, date_of(zx(zxv_now())), 1), utc);
+    return wrap(build_fields(args, utc, 0, dt_now(), 1), utc);
   case FROM_OBJECT:
-    return wrap(build_fields(input, utc, 0, date_of(zx(zxv_now())), 0), utc);
+    return wrap(build_fields(input, utc, 0, dt_now(), 0), utc);
   case FROM_SECONDS:
     return wrap(date_of(zx(zx_number(input) * 1000)), utc);
   case FROM_ISO: {
@@ -169,6 +176,20 @@ static Value create(Value mode, Value args) {
   default:
     return wrap(date_of(input), utc);
   }
+}
+
+static void configure(Value target, Value opts);
+
+static Value create(Value mode, Value args) {
+  Value result = create_date(mode, args);
+  if (marked(result, "isLuxonDateTime") && zx_number(mode) != MINIMUM &&
+      zx_number(mode) != MAXIMUM) {
+    Value opts = zx_get(args, 1);
+    if (zxv_value_type(opts) == ZXV_OBJECT) {
+      configure(result, opts);
+    }
+  }
+  return result;
 }
 
 static Value iso_text(Value d, int utc, int op) {
@@ -234,10 +255,16 @@ static double elapsed_units(Value a, Value b, int k, int utc) {
          (whole + (millis(a) - millis(anchor)) / (millis(next) - millis(anchor)));
 }
 
+static Value lux_duration(Value fields);
+static Value lux_interval(Value a, Value b);
+#include "luxon_locale.h"
+
 static Value extra_operation(Value d, int utc, int op, Value args) {
   Value arg = zx_get(args, 0), other = zx_get(args, 1);
   int valid = isfinite(millis(d));
   switch (op) {
+  case UNTIL:
+    return lux_interval(wrap(d, utc), arg);
   case GET:
     return zx_get(wrap(d, utc), arg);
   case SET:
@@ -270,7 +297,7 @@ static Value extra_operation(Value d, int utc, int op, Value args) {
         const char *key = k == WEEK ? "weeks" : k == QUARTER ? "quarters" : plurals[k];
         zx_set(result, key, elapsed_units(d, date_of(zx(t)), k, utc));
       }
-      return result;
+      return lux_duration(result);
     }
     /* hasSame compares wall clocks in the other DateTime's zone. */
     int target_utc = zx_truth(zx_get(arg, "isOffsetFixed"));
@@ -294,6 +321,7 @@ static Value extra_operation(Value d, int utc, int op, Value args) {
 static void attach(Value result, Value d, int utc) {
   double t = millis(d);
   zx_set(result, "isLuxonDateTime", zx_bool(1));
+  METHOD("until", UNTIL);
   METHOD("get", GET);
   METHOD("set", SET);
   METHOD("equals", EQUALS);
@@ -351,7 +379,12 @@ static void attach(Value result, Value d, int utc) {
           fmin(offset_minutes(winter, 0), offset_minutes(summer, 0));
   }
   zx_set(result, "isInDST", zx_bool(dst));
+  configure(result, zx_undefined());
 }
+
+#include "luxon_duration.h"
+#include "luxon_interval.h"
+#include "luxon_parser.h"
 
 static void zx_module_init(void) {
   init_dates();
@@ -370,6 +403,17 @@ static void zx_module_init(void) {
   FACTORY("isDateTime", IS_DATETIME);
   FACTORY("invalid", INVALID);
   install_formats(api);
+  dt_install_parse(api);
+  Value zones = lux_zones_init();
+  zxv_export("Zone", zx_get(zones, "Zone"));
+  zxv_export("InvalidZone", zx_get(zones, "InvalidZone"));
+  zxv_export("FixedOffsetZone", zx_get(zones, "FixedOffsetZone"));
+  zxv_export("IANAZone", zx_get(zones, "IANAZone"));
+  zxv_export("SystemZone", zx_get(zones, "SystemZone"));
+  zxv_export("Info", zx_get(zones, "Info"));
+  zxv_export("Settings", zx_get(zones, "Settings"));
+  zxv_export("Interval", lux_interval_init());
+  zxv_export("Duration", lux_duration_init());
   zxv_export("VERSION", zx("3.6.1"));
   zxv_export("DateTime", api);
 }

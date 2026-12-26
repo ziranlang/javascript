@@ -106,10 +106,101 @@ static Value languageOperand(Value receiver, Value args, Value method) {
   return zxv_call_this(method, receiver, zx_list(first));
 }
 
+/* Annex B CreateHTML quotes only double quotes in an attribute. The body
+ * and all other UTF-16 code units are preserved verbatim. */
+static Value quoted_attribute(Value input) {
+  Value text = to_text(input), parts = zx_array();
+  int start = 0;
+  for (int i = 0; i < zx_length(text); i++) {
+    if (zx_char_code(text, i) == '"') {
+      zxv_append(parts, zxv_units(text, start, i - start));
+      zxv_append(parts, zx("&quot;"));
+      start = i + 1;
+    }
+  }
+  if (!start) {
+    return text;
+  }
+  zxv_append(parts, zxv_units_after(text, start));
+  return zxv_join_items(parts, zx(""));
+}
+
+static Value markup(Value receiver, Value args, const char *opening,
+                    const char *closing, int attribute) {
+  if (zxv_value_type(receiver) == ZXV_NULL ||
+      zxv_value_type(receiver) == ZXV_UNDEFINED) {
+    type_error("String method requires a receiver");
+  }
+  Value body = to_text(receiver), prefix = zx(opening);
+  if (attribute) {
+    prefix = zx_join(prefix, quoted_attribute(zx_get(args, 0)), "\">");
+  }
+  return zx_join(prefix, body, closing);
+}
+
 static Value fixedText(Value receiver, Value args, Value method) {
-  (void)args;
   (void)method;
-  return zx_join(zx("<tt>"), to_text(receiver), "</tt>");
+  return markup(receiver, args, "<tt>", "</tt>", 0);
+}
+
+static Value anchorText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<a name=\"", "</a>", 1);
+}
+
+static Value bigText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<big>", "</big>", 0);
+}
+
+static Value blinkText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<blink>", "</blink>", 0);
+}
+
+static Value boldText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<b>", "</b>", 0);
+}
+
+static Value fontcolorText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<font color=\"", "</font>", 1);
+}
+
+static Value fontsizeText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<font size=\"", "</font>", 1);
+}
+
+static Value italicsText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<i>", "</i>", 0);
+}
+
+static Value linkText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<a href=\"", "</a>", 1);
+}
+
+static Value smallText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<small>", "</small>", 0);
+}
+
+static Value strikeText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<strike>", "</strike>", 0);
+}
+
+static Value subText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<sub>", "</sub>", 0);
+}
+
+static Value supText(Value receiver, Value args, Value method) {
+  (void)method;
+  return markup(receiver, args, "<sup>", "</sup>", 0);
 }
 
 static void zx_module_init(void) {
@@ -121,4 +212,16 @@ static void zx_module_init(void) {
   zxv_export("textReceiver", zxv_callback(textReceiver));
   zxv_export("languageOperand", zxv_callback(languageOperand));
   zxv_export("fixedText", zxv_callback(fixedText));
+  zxv_export("anchorText", zxv_callback(anchorText));
+  zxv_export("bigText", zxv_callback(bigText));
+  zxv_export("blinkText", zxv_callback(blinkText));
+  zxv_export("boldText", zxv_callback(boldText));
+  zxv_export("fontcolorText", zxv_callback(fontcolorText));
+  zxv_export("fontsizeText", zxv_callback(fontsizeText));
+  zxv_export("italicsText", zxv_callback(italicsText));
+  zxv_export("linkText", zxv_callback(linkText));
+  zxv_export("smallText", zxv_callback(smallText));
+  zxv_export("strikeText", zxv_callback(strikeText));
+  zxv_export("subText", zxv_callback(subText));
+  zxv_export("supText", zxv_callback(supText));
 }

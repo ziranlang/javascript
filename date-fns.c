@@ -63,12 +63,18 @@ EDGE(Second, SECOND)
 #include "date_fns_clock.h"
 #include "date_fns_format.h"
 #include "date_fns_tokens.h"
+#include "date_fns_parse.h"
 
 static void zx_module_init(void) {
   init_dates();
   fns_defaults = zx_object();
 #define EXPORT(N) zxv_export(#N, zxv_callback(N))
   EXPORT(parseISO);
+  init_fns_parsers();
+  EXPORT(parse);
+  EXPORT(isMatch);
+  EXPORT(parseJSON);
+  zxv_export("parsers", fp_registry);
   EXPORT(format);
   EXPORT(lightFormat);
   zxv_export("formatters", fns_registry(0));

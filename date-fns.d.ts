@@ -1,4 +1,142 @@
 // Generated from the ZX01 image descriptor table.
+export declare function formatDistanceToNowStrict(...args: any[]): any;
+
+export declare function formatDistanceToNow(...args: any[]): any;
+
+export declare function formatDistanceStrict(...args: any[]): any;
+
+export declare function formatDistance(...args: any[]): any;
+
+export declare function intlFormatDistance(...args: any[]): any;
+
+export declare function intlFormat(...args: any[]): any;
+
+export declare function formatRelative(...args: any[]): any;
+
+export declare function formatDuration(...args: any[]): any;
+
+export declare function formatISODuration(...args: any[]): any;
+
+export declare function formatRFC7231(...args: any[]): any;
+
+export declare function formatRFC3339(...args: any[]): any;
+
+export declare function formatISO9075(...args: any[]): any;
+
+export declare function formatISO(...args: any[]): any;
+
+export declare function transpose(...args: any[]): any;
+
+export declare function startOfYesterday(...args: any[]): any;
+
+export declare function startOfTomorrow(...args: any[]): any;
+
+export declare function startOfToday(...args: any[]): any;
+
+export declare function setDefaultOptions(...args: any[]): any;
+
+export declare function roundToNearestMinutes(...args: any[]): any;
+
+export declare function roundToNearestHours(...args: any[]): any;
+
+export declare function isYesterday(...args: any[]): any;
+
+export declare function isTomorrow(...args: any[]): any;
+
+export declare function isToday(...args: any[]): any;
+
+export declare function isThisYear(...args: any[]): any;
+
+export declare function isThisWeek(...args: any[]): any;
+
+export declare function isThisSecond(...args: any[]): any;
+
+export declare function isThisQuarter(...args: any[]): any;
+
+export declare function isThisMonth(...args: any[]): any;
+
+export declare function isThisMinute(...args: any[]): any;
+
+export declare function isThisISOWeek(...args: any[]): any;
+
+export declare function isThisHour(...args: any[]): any;
+
+export declare function isPast(...args: any[]): any;
+
+export declare function isFuture(...args: any[]): any;
+
+export declare function getDefaultOptions(...args: any[]): any;
+
+export declare function endOfYesterday(...args: any[]): any;
+
+export declare function endOfTomorrow(...args: any[]): any;
+
+export declare function endOfToday(...args: any[]): any;
+
+export declare function constructNow(...args: any[]): any;
+
+export declare function constructFrom(...args: any[]): any;
+
+export declare function subISOWeekYears(...args: any[]): any;
+
+export declare function sub(...args: any[]): any;
+
+export declare function setWeekYear(...args: any[]): any;
+
+export declare function setISOWeekYear(...args: any[]): any;
+
+export declare function set(...args: any[]): any;
+
+export declare function milliseconds(...args: any[]): any;
+
+export declare function intervalToDuration(...args: any[]): any;
+
+export declare function interval(...args: any[]): any;
+
+export declare function getOverlappingDaysInIntervals(...args: any[]): any;
+
+export declare function eachYearOfInterval(...args: any[]): any;
+
+export declare function eachWeekendOfYear(...args: any[]): any;
+
+export declare function eachWeekendOfMonth(...args: any[]): any;
+
+export declare function eachWeekendOfInterval(...args: any[]): any;
+
+export declare function eachWeekOfInterval(...args: any[]): any;
+
+export declare function eachQuarterOfInterval(...args: any[]): any;
+
+export declare function eachMonthOfInterval(...args: any[]): any;
+
+export declare function eachMinuteOfInterval(...args: any[]): any;
+
+export declare function eachHourOfInterval(...args: any[]): any;
+
+export declare function eachDayOfInterval(...args: any[]): any;
+
+export declare function differenceInYears(...args: any[]): any;
+
+export declare function differenceInQuarters(...args: any[]): any;
+
+export declare function differenceInMonths(...args: any[]): any;
+
+export declare function differenceInISOWeekYears(...args: any[]): any;
+
+export declare function differenceInBusinessDays(...args: any[]): any;
+
+export declare function closestTo(...args: any[]): any;
+
+export declare function closestIndexTo(...args: any[]): any;
+
+export declare function clamp(...args: any[]): any;
+
+export declare function areIntervalsOverlapping(...args: any[]): any;
+
+export declare function addISOWeekYears(...args: any[]): any;
+
+export declare function add(...args: any[]): any;
+
 export declare function formatDate(...args: any[]): any;
 
 export declare function max(...args: any[]): any;
@@ -341,6 +479,20 @@ export declare function toDate(...args: any[]): any;
 
 export declare function isValid(...args: any[]): any;
 
+export declare const longFormatters: { P: unknown; p: unknown };
+export declare const lightFormatters: any;
+export declare const formatters: any;
+
+export declare function lightFormat(...args: any[]): any;
+
 export declare function format(...args: any[]): any;
+
+export declare const parsers: any;
+
+export declare function parseJSON(...args: any[]): any;
+
+export declare function isMatch(...args: any[]): any;
+
+export declare function parse(...args: any[]): any;
 
 export declare function parseISO(...args: any[]): any;

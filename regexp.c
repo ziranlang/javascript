@@ -494,7 +494,7 @@ static Value create(Value input, Value flags, Value target, int called) {
   Value prototype = regexp_prototype;
   if (!zxv_same(target, regexp_constructor)) {
     prototype = rx_get(target, "prototype");
-    prototype = object(prototype) ? prototype : regexp_prototype;
+    prototype = target_parent(target, prototype, "RegExp", regexp_prototype);
   }
   source = zxv_same(source, absent) ? zx("") : to_text(source);
   int known = zxv_same(original, absent) ? 0 : shape(original);
@@ -713,6 +713,7 @@ static void installRegExp(void) {
   /* A static value starts as a number. */
   builtin_exec = regexp_constructor = none();
   regexp_prototype = zx_object();
+  register_parent("RegExp", regexp_prototype);
 }
 
 static void installText(void) {

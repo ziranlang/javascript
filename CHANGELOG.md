@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
 - Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
 - `localeCompare`, `Intl.Collator` and formatting without a named language say when the computer has no language data.
 - `toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` of a date take every language and option. On a computer without language data they are English, in the right time zone.

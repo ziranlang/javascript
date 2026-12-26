@@ -1,6 +1,7 @@
 /* The methods that DisposableStack and AsyncDisposableStack share. A stack's
  * state is a list of [method, value, takes no receiver], or null once it is
  * disposed; a weak map holds it, so scripts never see it. */
+static const char *stack_name;
 static Value stacks, stacks_get, stacks_set, stack_prototype;
 static Value reference_error, suppressed_error;
 
@@ -58,7 +59,8 @@ static Value construct_stack(Value target, Value unused) {
     type_error("a disposable stack requires new");
   }
   Value parent = zx_get(target, "prototype");
-  return new_stack(object(parent) ? parent : stack_prototype, zx_array());
+  return new_stack(target_parent(target, parent, stack_name, stack_prototype),
+                   zx_array());
 }
 
 static Value adopt_method(Value unused, Value args) {
@@ -122,6 +124,8 @@ static Value make_stack(const char *name) {
   suppressed_error = ENGINE_SUPPRESSED_ERROR;
   Value constructor = zx_call(ENGINE_WRAP, zxv_callback(construct_stack), 3, 0, 0);
   stack_prototype = zx_get(constructor, "prototype");
+  stack_name = name;
+  register_parent(name, stack_prototype);
   zxv_define_property(constructor, zx("prototype"),
                       zx_props("value", stack_prototype, "writable", 0));
   zxv_define_property(constructor, zx("name"),

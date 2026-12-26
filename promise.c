@@ -122,9 +122,7 @@ static Value construct(Value target, Value executor) {
   Value result = zxv_awaitable_new();
   if (!zxv_same(target, promise)) {
     Value parent = zx_get(target, "prototype");
-    if (object(parent)) {
-      zxv_set_prototype(result, parent);
-    }
+    zxv_set_prototype(result, target_parent(target, parent, "Promise", prototype));
   }
   Value pair = resolving_functions(result);
   Value outcome = zx_protect(executor, zx_get(pair, 0), zx_get(pair, 1));
@@ -563,6 +561,7 @@ static Value installPromise(void) {
   Value none = zx_undefined();
   promise = zx_call(ENGINE_WRAP, zxv_callback(construct), 3, 0, 1);
   prototype = zx_get(promise, "prototype");
+  register_parent("Promise", prototype);
   zxv_define_property(promise, zx("prototype"),
                       zx_props("value", prototype, "writable", 0));
   zxv_define_property(promise, zx("name"),

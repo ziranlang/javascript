@@ -21,6 +21,21 @@ static int object(Value value) {
   return 0;
 }
 
+/* Keep the library intrinsics private even when scripts replace global bindings. */
+static void register_parent(const char *name, Value parent) {
+  Value parents = SHARED("LibraryParents");
+  zxv_set_prototype(parents, zx_null());
+  zx_set(parents, name, parent);
+}
+
+static Value target_parent(Value target, Value parent, const char *name, Value local) {
+  if (object(parent)) {
+    return parent;
+  }
+  Value parents = zxv_call2(ENGINE_SHARED, zx("LibraryParents"), target);
+  return object(parents) ? zx_get(parents, name) : local;
+}
+
 static int callable(Value value) {
   return zxv_value_type(value) == ZXV_FUNCTION;
 }

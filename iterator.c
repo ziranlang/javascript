@@ -535,7 +535,8 @@ static Value construct(Value target, Value unused) {
     type_error("Iterator is an abstract constructor");
   }
   Value iterator = zx_object(), parent = zx_get(target, "prototype");
-  zxv_set_prototype(iterator, object(parent) ? parent : of_realm(PROTOTYPE));
+  zxv_set_prototype(iterator,
+                    target_parent(target, parent, "Iterator", of_realm(PROTOTYPE)));
   return iterator;
 }
 
@@ -722,6 +723,7 @@ static Value installIterator(void) {
     tag_key = WELL_KNOWN("toStringTag");
     primitive_key = WELL_KNOWN("toPrimitive");
   }
+  register_parent("Iterator", shared);
   Value prototype = shared,
         constructor = zx_call(ENGINE_WRAP, zxv_callback(construct), 3, 0, 0);
   zxv_define_property(

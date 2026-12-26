@@ -478,7 +478,7 @@ static Value date_construct(Value unused, Value call) {
   Value target = zx_get(call, 2);
   double time = constructed_time(zx_get(call, 1));
   Value prototype = zxv_call3(engine_get, target, zx("prototype"), target);
-  return date_with(time, object(prototype) ? prototype : date_prototype);
+  return date_with(time, target_parent(target, prototype, "Date", date_prototype));
 }
 
 static Value date_now(Value unused, Value args) {
@@ -523,6 +523,7 @@ static void installDate(void) {
     part_names[i] = zx(parts[i]);
   }
   date_prototype = zx_object();
+  register_parent("Date", date_prototype);
   for (int i = 0; i < (int)(sizeof methods / sizeof *methods); i++) {
     Value name = zx(methods[i].name);
     Value function = zxv_bind_receiver(date_method, zx(i), name, zx(methods[i].length));

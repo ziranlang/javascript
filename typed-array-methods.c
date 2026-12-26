@@ -4,7 +4,15 @@
 #include "array.h"
 
 /* What NUMERIC does with its first operand, and two kinds it counts. */
-enum { NEW_VIEW = 0, KIND_OF = 6, LENGTH_OF, TRACKS, BUFFER = 1, BIG_INT64 = 13 };
+enum {
+  NEW_VIEW = 0,
+  KIND_OF = 6,
+  LENGTH_OF,
+  TRACKS,
+  INITIAL_OFFSET,
+  BUFFER = 1,
+  BIG_INT64 = 13
+};
 
 static Value ask(int question, Value value) {
   return zxv_call3(ENGINE_NUMERIC, zx(BUFFER), zx(question), value);
@@ -91,8 +99,8 @@ static Value slice(Value receiver, Value args, Value method) {
 
 static Value subarray(Value receiver, Value args, Value method) {
   double length = fmax(raw_length(receiver), 0);
-  /* Converting an operand can shorten the buffer, which moves this. */
-  double offset = zx_number(zx_get(receiver, "byteOffset"));
+  /* The public byteOffset is zero while the view is out of bounds. */
+  double offset = zx_number(ask(INITIAL_OFFSET, receiver));
   double first = position(zx_get(args, 0), length, 0);
   int open = missing(zx_get(args, 1)) && zx_truth(ask(TRACKS, receiver));
   double count = fmax(position(zx_get(args, 1), length, length) - first, 0);

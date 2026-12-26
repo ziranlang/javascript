@@ -61,6 +61,9 @@ EDGE(Year, YEAR)
 EDGE(Month, MONTH)
 
 EDGE(Day, DAY)
+EDGE(Hour, HOUR)
+EDGE(Minute, MINUTE)
+EDGE(Second, SECOND)
 
 #include "date_fns_calendar.h"
 
@@ -191,4 +194,53 @@ static void zx_module_init(void) {
   EXPORT(yearsToDays);
   EXPORT(yearsToMonths);
   EXPORT(yearsToQuarters);
+  EXPORT(addBusinessDays);
+  EXPORT(addQuarters);
+  EXPORT(addWeeks);
+  EXPORT(differenceInDays);
+  EXPORT(differenceInWeeks);
+  EXPORT(endOfDecade);
+  EXPORT(endOfHour);
+  EXPORT(endOfISOWeek);
+  EXPORT(endOfISOWeekYear);
+  EXPORT(endOfMinute);
+  EXPORT(endOfQuarter);
+  EXPORT(endOfSecond);
+  EXPORT(endOfWeek);
+  EXPORT(isWithinInterval);
+  EXPORT(lastDayOfDecade);
+  EXPORT(lastDayOfISOWeek);
+  EXPORT(lastDayOfISOWeekYear);
+  EXPORT(lastDayOfMonth);
+  EXPORT(lastDayOfQuarter);
+  EXPORT(lastDayOfWeek);
+  EXPORT(lastDayOfYear);
+  EXPORT(setDate);
+  EXPORT(setDay);
+  EXPORT(setDayOfYear);
+  EXPORT(setHours);
+  EXPORT(setISODay);
+  EXPORT(setISOWeek);
+  EXPORT(setMilliseconds);
+  EXPORT(setMinutes);
+  EXPORT(setMonth);
+  EXPORT(setQuarter);
+  EXPORT(setSeconds);
+  EXPORT(setWeek);
+  EXPORT(setYear);
+  EXPORT(startOfDecade);
+  EXPORT(startOfHour);
+  EXPORT(startOfISOWeek);
+  EXPORT(startOfISOWeekYear);
+  EXPORT(startOfMinute);
+  EXPORT(startOfQuarter);
+  EXPORT(startOfSecond);
+  EXPORT(startOfWeek);
+  EXPORT(startOfWeekYear);
+  EXPORT(subBusinessDays);
+  EXPORT(subQuarters);
+  EXPORT(subWeeks);
+  zxv_export("min", zxv_callback(minimum_date));
+  zxv_export("max", zxv_callback(maximum_date));
+  zxv_export("formatDate", zxv_callback(format));
 }

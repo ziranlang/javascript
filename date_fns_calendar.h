@@ -220,3 +220,170 @@ PAIR(isSameSecond, floor(millis(a) / 1000) == floor(millis(b) / 1000))
 PAIR(isSameMinute, floor(millis(a) / 60000) == floor(millis(b) / 60000))
 PAIR(isSameHour, civil_day(a) == civil_day(b) && part(a, HOUR, 0) == part(b, HOUR, 0))
 #undef PAIR
+
+/* Week and quarter setters preserve the clock. Month changes clamp to the last
+ * valid date, while the native year setter deliberately rolls February 29. */
+#define SETTER(Name, Action)                                                           \
+  static Value Name(Value input, double n) {                                           \
+    Value d = date_of(input);                                                          \
+    Action;                                                                            \
+    return d;                                                                          \
+  }
+SETTER(setDate, set_day(d, n, 0))
+SETTER(setDay, shift(d, DAY, n - weekday_of(d), 0))
+SETTER(setISODay, shift(d, DAY, n - (weekday_of(d) == 0 ? 7 : weekday_of(d)), 0))
+SETTER(setDayOfYear, zx_method(d, "setMonth", 0, n))
+SETTER(setYear, zx_method(d, "setFullYear", n))
+SETTER(setMonth, shift(d, MONTH, n - part(d, MONTH, 0), 0))
+SETTER(setQuarter, shift(d, MONTH, 3 * (n - 1 - floor(part(d, MONTH, 0) / 3)), 0))
+SETTER(setWeek, shift(d, DAY, 7 * (n - week_number(d, 0)), 0))
+SETTER(setISOWeek, shift(d, DAY, 7 * (n - week_number(d, 1)), 0))
+SETTER(setHours, zx_method(d, "setHours", n))
+SETTER(setMinutes, zx_method(d, "setMinutes", n))
+SETTER(setSeconds, zx_method(d, "setSeconds", n))
+SETTER(setMilliseconds, zx_method(d, "setMilliseconds", n))
+SETTER(addWeeks, shift(d, DAY, n * 7, 0))
+SETTER(subWeeks, shift(d, DAY, -n * 7, 0))
+SETTER(addQuarters, shift(d, MONTH, n * 3, 0))
+SETTER(subQuarters, shift(d, MONTH, -n * 3, 0))
+#undef SETTER
+
+static Value addBusinessDays(Value input, double count) {
+  Value d = date_of(input);
+  if (!isfinite(count) || !isfinite(millis(d))) {
+    return date_of(zxv_number(NAN));
+  }
+  int sign = count < 0 ? -1 : 1;
+  double weekday = weekday_of(d), hours = part(d, HOUR, 0);
+  double weeks = trunc(count / 5);
+  shift(d, DAY, weeks * 7, 0);
+  double remaining = fabs(count - weeks * 5);
+  while (remaining > 0) {
+    shift(d, DAY, sign, 0);
+    double next = weekday_of(d);
+    if (next != 0 && next != 6) {
+      remaining--;
+    }
+  }
+  if (count && (weekday == 0 || weekday == 6) &&
+      (weekday_of(d) == 0 || weekday_of(d) == 6)) {
+    shift(d, DAY, weekday == 0 ? (sign > 0 ? -2 : 1) : (sign > 0 ? -1 : 2), 0);
+  }
+  zx_method(d, "setHours", hours);
+  return d;
+}
+
+static Value subBusinessDays(Value input, double count) {
+  return addBusinessDays(input, -count);
+}
+
+enum {
+  WEEK_EDGE,
+  ISO_WEEK_EDGE,
+  QUARTER_EDGE,
+  DECADE_EDGE,
+  ISO_YEAR_EDGE,
+  LOCAL_YEAR_EDGE
+};
+
+static Value calendar_edge(Value input, int unit, int end, int last) {
+  Value d = date_of(input);
+  if (!isfinite(millis(d))) {
+    return d;
+  }
+  if (unit == WEEK_EDGE || unit == ISO_WEEK_EDGE) {
+    double day = civil_day(d);
+    shift(d, DAY, week_start(day, unit == ISO_WEEK_EDGE) - day + (end ? 6 : 0), 0);
+  } else if (unit == QUARTER_EDGE) {
+    int month = 3 * (int)floor(part(d, MONTH, 0) / 3);
+    zx_method(d, "setMonth", month + (end ? 3 : 0), end ? 0 : 1);
+  } else if (unit == DECADE_EDGE) {
+    double year = floor(part(d, YEAR, 0) / 10) * 10;
+    zx_method(d, "setFullYear", year + (end ? 9 : 0), end ? 11 : 0, end ? 31 : 1);
+  } else {
+    int iso = unit == ISO_YEAR_EDGE;
+    shift(d, DAY, week_one(week_year(d, iso) + end, iso) - civil_day(d) - end, 0);
+  }
+  boundary(d, DAY, end && !last, 0);
+  return d;
+}
+
+#define PERIOD(Name, Kind)                                                             \
+  static Value startOf##Name(Value input) {                                            \
+    return calendar_edge(input, Kind, 0, 0);                                           \
+  }                                                                                    \
+  static Value endOf##Name(Value input) {                                              \
+    return calendar_edge(input, Kind, 1, 0);                                           \
+  }                                                                                    \
+  static Value lastDayOf##Name(Value input) {                                          \
+    return calendar_edge(input, Kind, 1, 1);                                           \
+  }
+PERIOD(Week, WEEK_EDGE)
+PERIOD(ISOWeek, ISO_WEEK_EDGE)
+PERIOD(Quarter, QUARTER_EDGE)
+PERIOD(Decade, DECADE_EDGE)
+PERIOD(ISOWeekYear, ISO_YEAR_EDGE)
+#undef PERIOD
+
+static Value startOfWeekYear(Value input) {
+  return calendar_edge(input, LOCAL_YEAR_EDGE, 0, 0);
+}
+
+static Value lastDayOfMonth(Value input) {
+  return startOfDay(endOfMonth(input));
+}
+
+static Value lastDayOfYear(Value input) {
+  return startOfDay(endOfYear(input));
+}
+
+static double full_days(Value a, Value b) {
+  double days = civil_day(a) - civil_day(b);
+  if (!isfinite(days)) {
+    return NAN;
+  }
+  shift(a, DAY, -days, 0);
+  for (int i = HOUR; i <= MS; i++) {
+    double diff = part(a, i, 0) - part(b, i, 0);
+    if (diff) {
+      return days > 0 && diff < 0 ? days - 1 : days < 0 && diff > 0 ? days + 1 : days;
+    }
+  }
+  return days;
+}
+
+static Value differenceInDays(Value left, Value right) {
+  return zxv_number(full_days(date_of(left), date_of(right)));
+}
+
+static Value differenceInWeeks(Value left, Value right) {
+  return zxv_number(trunc(full_days(date_of(left), date_of(right)) / 7));
+}
+
+static Value isWithinInterval(Value input, Value interval) {
+  double t = millis(date_of(input)), a = millis(date_of(zx_get(interval, "start"))),
+         b = millis(date_of(zx_get(interval, "end")));
+  return zx_bool((a <= t && t <= b) || (b <= t && t <= a));
+}
+
+static Value extreme(Value dates, int maximum) {
+  double best = NAN;
+  for (int i = 0; i < zx_length(dates); i++) {
+    double t = millis(date_of(zx_get(dates, i)));
+    if (!isfinite(t)) {
+      return date_of(zxv_number(NAN));
+    }
+    if (!i || (maximum ? t > best : t < best)) {
+      best = t;
+    }
+  }
+  return date_of(zxv_number(best));
+}
+
+static Value maximum_date(Value dates) {
+  return extreme(dates, 1);
+}
+
+static Value minimum_date(Value dates) {
+  return extreme(dates, 0);
+}

@@ -1,5 +1,3 @@
-static Value fns_defaults;
-
 static Value getDefaultOptions(void) {
   Value out = zx_object(), keys = zxv_keys(fns_defaults);
   for (int i = 0; i < zx_length(keys); i++) {

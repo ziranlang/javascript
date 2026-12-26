@@ -19,7 +19,15 @@ static double month_length(Value d) {
   return ziran_days_in_month((int)part(d, YEAR, 0), (int)part(d, MONTH, 0) + 1);
 }
 
-static double week_start(double day, int monday) {
+static Value fns_defaults;
+
+static int fns_week_default(const char *key, int fallback) {
+  double v = zx_number(zx_get(fns_defaults, key));
+  return v >= fallback && v <= fallback + 6 ? (int)v : fallback;
+}
+
+static double week_start(double day, int iso) {
+  int monday = iso ? 1 : fns_week_default("weekStartsOn", 0);
   if (!isfinite(day)) {
     return NAN;
   }
@@ -27,7 +35,10 @@ static double week_start(double day, int monday) {
 }
 
 static double week_one(double year, int iso) {
-  return week_start(ziran_days_from_civil(year, 1, iso ? 4 : 1), iso);
+  return week_start(
+      ziran_days_from_civil(year, 1,
+                            iso ? 4 : fns_week_default("firstWeekContainsDate", 1)),
+      iso);
 }
 
 static double week_year(Value d, int iso) {

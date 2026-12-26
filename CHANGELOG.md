@@ -2,7 +2,7 @@
 ## Unreleased
 
 - Reuse private property descriptors while installing built-in methods.
-- Import date-fns, Day.js and Luxon for calendar arithmetic, week fields, date comparisons, unit conversions and numeric formatting.
+- Import date-fns, Day.js and Luxon for calendar arithmetic, intervals, durations, parsing, formatting and time zone queries.
 - Temporal resolves named time zones and daylight saving transitions. Dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
 - Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.

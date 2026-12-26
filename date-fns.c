@@ -5,14 +5,6 @@ static Value parseISO(Value input) {
   return iso_date(input, 0);
 }
 
-static Value format(Value input, Value pattern) {
-  Value d = date_of(input);
-  if (!isfinite(millis(d))) {
-    zxv_throw(zxv_range_error(zx("Invalid time value")));
-  }
-  return render(d, pattern, 0, 0);
-}
-
 static Value isValid(Value input) {
   if (zxv_value_type(input) == ZXV_NUMBER) {
     return zx_bool(isfinite(millis(date_of(input))));
@@ -70,6 +62,7 @@ EDGE(Second, SECOND)
 #include "date_fns_interval.h"
 #include "date_fns_clock.h"
 #include "date_fns_format.h"
+#include "date_fns_tokens.h"
 
 static void zx_module_init(void) {
   init_dates();
@@ -77,6 +70,11 @@ static void zx_module_init(void) {
 #define EXPORT(N) zxv_export(#N, zxv_callback(N))
   EXPORT(parseISO);
   EXPORT(format);
+  EXPORT(lightFormat);
+  zxv_export("formatters", fns_registry(0));
+  zxv_export("lightFormatters", fns_registry(1));
+  zxv_export("longFormatters", zx_props("P", zxv_callback(fns_long_date), "p",
+                                        zxv_callback(fns_long_time)));
   EXPORT(isValid);
   zxv_export("toDate", zxv_callback(date_of));
   EXPORT(addYears);

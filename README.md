@@ -322,9 +322,10 @@ and `mktime` rolls overflowing dates into the next month. These entries clamp
 month additions and preserve the input. Day.js also exports `dayjs` for callers
 that need a named binding.
 
-Scope includes extended calendar ISO inputs, integer shifts, year/month/day
-boundaries and numeric date and clock patterns. date-fns also exposes local and ISO week fields, weekday navigation, calendar differences, comparisons and unit conversions with default options. Day.js and date-fns use local
-time. Luxon supports local and UTC. Localized tokens, other Luxon zones,
-plugins, package subpaths and full option overloads are outside this subset.
-See `tests/coverage/dates/js_libraries_inventory.json` in the SDK for the
-members compared and the remaining inventory.
+date-fns supports calendar and clock arithmetic, interval iteration, relative
+and absolute formatting, parsing and week rules. Day.js and date-fns use local
+time. Luxon includes durations, intervals and zone queries. DateTime comparisons
+exercise local time and UTC. The probes cover selected English tokens and
+options. Plugins, package subpaths and exhaustive overload coverage are outside
+this scope. See `tests/coverage/dates/js_libraries_inventory.json` in the SDK
+for the programs that exercise each member.

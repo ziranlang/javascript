@@ -220,7 +220,7 @@ static Value plural_format(Value locales, Value options) {
   choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
   Value type = choice_option(options, owner, "type", "cardinal ordinal", "cardinal");
   Digits d = digit_options(options, owner, 0, 3, 0);
-  Resolved locale = resolve_locale(requested);
+  Resolved locale = resolve_service_locale(requested, PLURAL_LOCALES);
   Value tag = data_tag(&locale), record = zx_object();
   int ordinal = named(type, "ordinal");
   digit_skeleton(&d, skeleton);
@@ -356,14 +356,13 @@ static Value resolved_options(Value context, Value call) {
   return record;
 }
 
-static Value supported_locales(Value unused, Value call) {
-  (void)unused;
+static Value supported_locales(Value service, Value call) {
   Value list = canonical_locales(argument(call, 1)), out = zx_array();
   choice_option(coerced_options(argument(call, 2)), "Intl", "localeMatcher",
                 "lookup best fit", NULL);
   int count = zx_length(list);
   for (int i = 0; i < count; i++) {
-    if (!absent(zxv_locale(DATA_AVAILABLE, zx_list(zx_get(list, i))))) {
+    if (!absent(zxv_locale(DATA_AVAILABLE, zx_list(zx_get(list, i), service)))) {
       zxv_append(out, zx_get(list, i));
     }
   }
@@ -801,7 +800,10 @@ static Value new_class(Value proto, int kind) {
   zxv_define_property(record, zx("name"), zx_props("value", name, "configurable", 1));
   zxv_define_property(record, zx("prototype"), zx_props("value", proto));
   if (kind != I_LOCALE) {
-    METHOD(record, "supportedLocalesOf", 1, supported_locales, 0);
+    int service = kind == I_COLLATOR ? COLLATION_LOCALES
+                  : kind == I_PLURAL ? PLURAL_LOCALES
+                                     : GENERAL_LOCALES;
+    METHOD(record, "supportedLocalesOf", 1, supported_locales, service);
   }
   return constructor_new(record, zx(kind), class_call, class_construct);
 }

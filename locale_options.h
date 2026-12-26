@@ -177,12 +177,14 @@ typedef struct {
   Value asked, base, report, keys;
 } Resolved;
 
-static Resolved resolve_locale(Value locales) {
+enum { GENERAL_LOCALES, COLLATION_LOCALES, PLURAL_LOCALES };
+
+static Resolved resolve_service_locale(Value locales, int service) {
   Resolved result = {zx_undefined(), zx_undefined(), zx_undefined(), zx_array()};
   double count = zx_length(locales);
   for (double i = 0; i < count && absent(result.base); i++) {
     result.asked = zx_get(locales, i);
-    result.base = zxv_locale(DATA_AVAILABLE, zx_list(result.asked));
+    result.base = zxv_locale(DATA_AVAILABLE, zx_list(result.asked, service));
   }
   if (absent(result.base)) {
     /* Without locale data the next question for it says so. */
@@ -192,6 +194,10 @@ static Resolved resolve_locale(Value locales) {
   }
   result.report = result.base;
   return result;
+}
+
+static Resolved resolve_locale(Value locales) {
+  return resolve_service_locale(locales, GENERAL_LOCALES);
 }
 
 static Value with_keys(Value tag, Value keys) {

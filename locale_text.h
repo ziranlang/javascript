@@ -7,7 +7,7 @@ static Value collator(Value locales, Value options) {
   options = coerced_options(options);
   Value usage = choice_option(options, owner, "usage", "sort search", "sort");
   choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
-  Resolved locale = resolve_locale(requested);
+  Resolved locale = resolve_service_locale(requested, COLLATION_LOCALES);
   Value collation = type_option(options, "collation");
   Value numeric = option_of(options, "numeric");
   if (!absent(numeric)) {
@@ -29,6 +29,7 @@ static Value collator(Value locales, Value options) {
     locale.keys = zx_list("co", "search");
   } else {
     locale.keys = absent(collation) ? zx_array() : zx_list("co", collation);
+    locale.report = with_keys(locale.report, locale.keys);
   }
 
   int digits = !absent(numeric) && !named(numeric, "false");

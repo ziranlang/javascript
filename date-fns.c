@@ -69,6 +69,7 @@ EDGE(Second, SECOND)
 #include "date_fns_calendar.h"
 #include "date_fns_interval.h"
 #include "date_fns_clock.h"
+#include "date_fns_format.h"
 
 static void zx_module_init(void) {
   init_dates();
@@ -303,4 +304,17 @@ static void zx_module_init(void) {
   EXPORT(startOfTomorrow);
   EXPORT(startOfYesterday);
   EXPORT(transpose);
+  EXPORT(formatISO);
+  EXPORT(formatISO9075);
+  EXPORT(formatRFC3339);
+  EXPORT(formatRFC7231);
+  EXPORT(formatISODuration);
+  EXPORT(formatDuration);
+  EXPORT(formatRelative);
+  EXPORT(intlFormat);
+  EXPORT(intlFormatDistance);
+  EXPORT(formatDistance);
+  EXPORT(formatDistanceStrict);
+  EXPORT(formatDistanceToNow);
+  EXPORT(formatDistanceToNowStrict);
 }

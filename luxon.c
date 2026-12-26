@@ -18,7 +18,8 @@ enum {
   ZONE,
   TEXT,
   SQL_TIME,
-  SQL_STAMP
+  SQL_STAMP,
+  RFC2822
 };
 
 enum {
@@ -144,10 +145,26 @@ static Value create(Value mode, Value args) {
     return wrap(build_fields(input, utc, 0, date_of(zx(zxv_now())), 0), utc);
   case FROM_SECONDS:
     return wrap(date_of(zx(zx_number(input) * 1000)), utc);
-  case FROM_ISO:
+  case FROM_ISO: {
+    /* Date normalizes nonexistent month days, whereas Luxon rejects them. */
+    if (zxv_value_type(input) == ZXV_STRING && zx_length(input) >= 10 &&
+        zxv_char_code(input, 4) == '-' && zxv_char_code(input, 7) == '-') {
+      double year = zx_number(zx_method(input, "slice", 0, 4));
+      double month = zx_number(zx_method(input, "slice", 5, 7));
+      double day = zx_number(zx_method(input, "slice", 8, 10));
+      if (!(year >= 0 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 &&
+            day <= ziran_days_in_month((int)year, (int)month))) {
+        return wrap(date_of(zx(NAN)), utc);
+      }
+    }
     return wrap(iso_date(input, utc), utc);
-  case INVALID:
-    return wrap(date_of(zx(NAN)), utc);
+  }
+  case INVALID: {
+    Value invalid = wrap(date_of(zx(NAN)), utc);
+    zx_set(invalid, "invalidReason", input);
+    zx_set(invalid, "invalidExplanation", missing(opts) ? zx_null() : opts);
+    return invalid;
+  }
   default:
     return wrap(date_of(input), utc);
   }
@@ -156,6 +173,13 @@ static Value create(Value mode, Value args) {
 static Value iso_text(Value d, int utc, int op) {
   if (!isfinite(millis(d))) {
     return op == TEXT ? zx("Invalid DateTime") : zx_null();
+  }
+  if (op == RFC2822) {
+    Value date =
+        zx_method(english_name(d, 0, utc, 3), "concat", ", ",
+                  padded(part(d, DAY, utc), 2), " ", english_name(d, 1, utc, 3));
+    return zx_method(date, "concat", render(d, zx(" yyyy HH:mm:ss "), 0, utc),
+                     offset_text(d, utc, 0));
   }
   if (op == ISO_WEEK) {
     Value week = week_fields(d, utc, 0);
@@ -241,11 +265,20 @@ static Value extra_operation(Value d, int utc, int op, Value args) {
     int k = missing(other) ? MS : unit(other);
     if (op == DIFF) {
       Value result = zx_object();
-      if (k >= YEAR && k <= MS || k == WEEK || k == QUARTER) {
+      if ((k >= YEAR && k <= MS) || k == WEEK || k == QUARTER) {
         const char *key = k == WEEK ? "weeks" : k == QUARTER ? "quarters" : plurals[k];
         zx_set(result, key, elapsed_units(d, date_of(zx(t)), k, utc));
       }
       return result;
+    }
+    /* hasSame compares wall clocks in the other DateTime's zone. */
+    int target_utc = zx_truth(zx_get(arg, "isOffsetFixed"));
+    if (target_utc != utc) {
+      if (!valid) {
+        return zx_bool(0);
+      }
+      d = build_fields(components(d, utc), target_utc, 0, date_of(zx(0)), 0);
+      utc = target_utc;
     }
     Value upper = date_of(d);
     edge(d, k, 0, utc);
@@ -278,9 +311,16 @@ static void attach(Value result, Value d, int utc) {
   METHOD("toString", TEXT);
   METHOD("toJSON", ISO_STAMP);
   METHOD("toHTTP", HTTP);
+  METHOD("toRFC2822", RFC2822);
   METHOD("toSQLDate", ISO);
   METHOD("toSQLTime", SQL_TIME);
   METHOD("toSQL", SQL_STAMP);
+  zx_set(result, "invalidReason", isfinite(t) ? zx_null() : zx("invalid input"));
+  zx_set(result, "invalidExplanation", zx_null());
+  zx_set(result, "monthShort", english_name(d, 1, utc, 3));
+  zx_set(result, "monthLong", english_name(d, 1, utc, 4));
+  zx_set(result, "weekdayShort", english_name(d, 0, utc, 3));
+  zx_set(result, "weekdayLong", english_name(d, 0, utc, 4));
   if (!isfinite(t)) {
     return;
   }

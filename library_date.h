@@ -135,6 +135,24 @@ static Value offset_text(Value d, int utc, int colon) {
                    padded(fmod(fabs(minutes), 60), 2));
 }
 
+/* Shared default English calendar names for text fields and RFC 2822. */
+static const char *const english_months[] = {
+    "January", "February", "March",     "April",   "May",      "June",
+    "July",    "August",   "September", "October", "November", "December"};
+static const char *const english_days[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
+                                           "Thursday", "Friday", "Saturday"};
+
+static Value english_name(Value d, int month, int utc, int width) {
+  if (!isfinite(millis(d))) {
+    return zx_null();
+  }
+  int index =
+      month ? (int)part(d, MONTH, utc)
+            : (int)zx_number(utc ? zx_method(d, "getUTCDay") : zx_method(d, "getDay"));
+  Value text = zx(month ? english_months[index] : english_days[index]);
+  return width >= 4 ? text : zx_method(text, "slice", 0, width);
+}
+
 /* Numeric tokens have different case in the two pattern dialects. */
 static Value render(Value d, Value pattern, int dayjs, int utc) {
   Value out = zx("");
@@ -153,14 +171,29 @@ static Value render(Value d, Value pattern, int dayjs, int utc) {
       out = zx_method(out, "concat", offset_text(d, utc, !compact));
       continue;
     }
-    int field = c == (dayjs ? 'Y' : 'y')   ? YEAR
-                : c == 'M'                 ? MONTH
-                : c == (dayjs ? 'D' : 'd') ? DAY
-                : c == 'H'                 ? HOUR
-                : c == 'm'                 ? MINUTE
-                : c == 's'                 ? SECOND
-                : c == 'S'                 ? MS
-                                           : -1;
+    if (!literal && dayjs && (c == 'a' || c == 'A')) {
+      int pm = part(d, HOUR, utc) >= 12;
+      out =
+          zx_method(out, "concat", c == 'a' ? (pm ? "pm" : "am") : (pm ? "PM" : "AM"));
+      continue;
+    }
+    if (!literal && dayjs && c == 'd') {
+      while (i < zx_length(pattern) && zxv_char_code(pattern, i) == 'd') {
+        i++;
+      }
+      Value text =
+          i - start == 1 ? zx_method(d, "getDay") : english_name(d, 0, utc, i - start);
+      out = zx_method(out, "concat", text);
+      continue;
+    }
+    int field = c == (dayjs ? 'Y' : 'y')            ? YEAR
+                : c == 'M'                          ? MONTH
+                : c == (dayjs ? 'D' : 'd')          ? DAY
+                : (c == 'H' || (dayjs && c == 'h')) ? HOUR
+                : c == 'm'                          ? MINUTE
+                : c == 's'                          ? SECOND
+                : c == 'S'                          ? MS
+                                                    : -1;
     if (literal || field < 0) {
       out = zx_method(out, "concat", zx_method(pattern, "charAt", start));
       continue;
@@ -169,7 +202,14 @@ static Value render(Value d, Value pattern, int dayjs, int utc) {
       i++;
     }
     int width = i - start;
+    if (field == MONTH && width >= 3) {
+      out = zx_method(out, "concat", english_name(d, 1, utc, width));
+      continue;
+    }
     double n = part(d, field, utc) + (field == MONTH);
+    if (c == 'h') {
+      n = fmod(n + 11, 12) + 1;
+    }
     if (field == YEAR && width == 2) {
       n = fmod(n, 100);
     }

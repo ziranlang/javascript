@@ -1,6 +1,8 @@
 #define DAYJS 1
 #include "library_chain.h"
 
+static Value factory, extension_class, english;
+
 enum {
   GET = EXTRA,
   SET,
@@ -84,7 +86,7 @@ static Value extra_operation(Value d, int utc, int op, Value args) {
   case STRING_DATE:
     return zx_method(d, "toUTCString");
   case LOCALE:
-    return missing(arg) ? zx("en") : wrap(d, 0);
+    return missing(arg) ? zx_get(english, "name") : wrap(d, 0);
   default:
     break;
   }
@@ -113,6 +115,7 @@ static Value extra_operation(Value d, int utc, int op, Value args) {
 
 static void attach(Value result, Value d, int utc) {
   double t = millis(d);
+  zxv_set_prototype(result, zx_get(extension_class, "prototype"));
   zx_set(result, "$isDayjsObject", zx_bool(1));
   METHOD("get", GET);
   METHOD("set", SET);
@@ -129,6 +132,13 @@ static void attach(Value result, Value d, int utc) {
 
 static Value dayjs(Value mode, Value args) {
   Value input = zx_get(args, 0);
+  if (zx_equal(mode, "extend")) {
+    if (!zx_truth(zx_get(input, "$i"))) {
+      zxv_call3(input, zx_get(args, 1), extension_class, factory);
+      zx_set(input, "$i", zx_bool(1));
+    }
+    return factory;
+  }
   if (zx_equal(mode, "isDayjs")) {
     return zx_bool(marked(input, "$isDayjsObject"));
   }
@@ -136,14 +146,27 @@ static Value dayjs(Value mode, Value args) {
     input = zx(zx_number(input) * 1000);
   }
   if (zx_equal(mode, "locale")) {
-    return zx("en");
+    return zx_get(english, "name");
   }
   return wrap(as_date(input), 0);
 }
 
 static void zx_module_init(void) {
   init_dates();
-  Value factory = zxv_bind_method(dayjs, zx_undefined());
+  factory = zxv_bind_method(dayjs, zx_undefined());
+  extension_class = zx_props("prototype", zx_object());
+  Value months = zx_array(), days = zx_array();
+  for (int i = 0; i < 12; i++) {
+    zx_set(months, i, english_months[i]);
+  }
+  for (int i = 0; i < 7; i++) {
+    zx_set(days, i, english_days[i]);
+  }
+  english = zx_props("name", "en", "months", months, "weekdays", days);
+  zx_set(factory, "en", english);
+  zx_set(factory, "Ls", zx_props("en", english));
+  zx_set(factory, "p", zx_object());
+  zx_set(factory, "extend", zxv_bind_method(dayjs, zx("extend")));
   zx_set(factory, "isDayjs", zxv_bind_method(dayjs, zx("isDayjs")));
   zx_set(factory, "unix", zxv_bind_method(dayjs, zx("unix")));
   zx_set(factory, "locale", zxv_bind_method(dayjs, zx("locale")));

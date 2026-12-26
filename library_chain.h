@@ -140,26 +140,25 @@ static Value operation(Value context, Value args) {
     if (zxv_value_type(arg) == ZXV_NUMBER) {
       shift(d, MS, sign * zx_number(arg), utc);
     } else {
-      double amounts[7] = {0};
+      double amounts[7];
       for (int k = 0; k <= MS; k++) {
-        Value v = zx_get(arg, plurals[k]);
-        if (zxv_value_type(v) == ZXV_UNDEFINED) {
-          v = zx_get(arg, units[k]);
-        }
-        if (zxv_value_type(v) != ZXV_UNDEFINED) {
-          amounts[k] = sign * zx_number(v);
-        }
+        amounts[k] = sign * quantity(arg, plurals[k], units[k]);
       }
-      amounts[MONTH] += 3 * sign * quantity(arg, "quarters", "quarter");
-      amounts[DAY] += 7 * sign * quantity(arg, "weeks", "week");
-      shift(d, MONTH, trunc(amounts[YEAR]) * 12 + trunc(amounts[MONTH]), utc);
-      amounts[MS] += 86400000 * ((amounts[YEAR] - trunc(amounts[YEAR])) * 365 +
-                                 (amounts[MONTH] - trunc(amounts[MONTH])) * 30 +
-                                 amounts[DAY] - trunc(amounts[DAY]));
-      amounts[DAY] = trunc(amounts[DAY]);
-      for (int k = DAY; k <= MS; k++) {
-        shift(d, k, amounts[k], utc);
-      }
+      double quarters = sign * quantity(arg, "quarters", "quarter"),
+             weeks = sign * quantity(arg, "weeks", "week");
+      shift(d, MONTH,
+            trunc(amounts[YEAR]) * 12 + trunc(quarters) * 3 + trunc(amounts[MONTH]),
+            utc);
+      shift(d, DAY, trunc(weeks) * 7 + trunc(amounts[DAY]), utc);
+      /* Whole calendar units preserve the wall clock. Fractional remainders
+       * and clock units form one elapsed duration, rounded only at the end. */
+      double days = fmod(amounts[YEAR], 1) * 365 + fmod(quarters, 1) * 91 +
+                    fmod(amounts[MONTH], 1) * 30 + fmod(weeks, 1) * 7 +
+                    fmod(amounts[DAY], 1);
+      shift(d, MS,
+            days * 86400000 + amounts[HOUR] * 3600000 + amounts[MINUTE] * 60000 +
+                amounts[SECOND] * 1000 + amounts[MS],
+            utc);
     }
 #endif
     break;

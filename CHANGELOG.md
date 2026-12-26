@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 
+- Import date-fns, Day.js and Luxon for calendar arithmetic, date boundaries and numeric formatting.
 - Temporal dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
 - Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
@@ -56,5 +57,3 @@
 - JSON supports revivers with source context, replacers, raw JSON and UTF-16 quoting.
 - Seed `Math.random` on first use. Other Math methods need no host entropy.
 - Install `Object.fromEntries`, `Object.hasOwn` and `Object.is` once per realm.
-- Math and Reflect honor replaced methods and preserve receiver and realm identity.
-- Math methods are non-constructible and `Math.pow` returns an ordinary NaN.

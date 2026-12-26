@@ -6,10 +6,22 @@
   "dependencies": {
     "ziran/math": "ab26586b3a0d455d3e22fcd79219b2863ce64a4a",
     "ziran/json": "49983f0e0b4e1269c8f1939cbacc6f9d3b9d1463",
-    "ziran/time": "3c3536df907e8d25736bb3f279f9fdc40c7947c9",
+    "ziran/time": "14c97c407d294928dc721dc21b80719b06a9a8d5",
     "ziran/bytes": "9b7c7953b69be9dec2ca61ce18f742d8ca7d3c02"
   },
   "entries": {
+    "date-fns": {
+      "source": "date-fns.c",
+      "kind": "library"
+    },
+    "dayjs": {
+      "source": "dayjs.c",
+      "kind": "library"
+    },
+    "luxon": {
+      "source": "luxon.c",
+      "kind": "library"
+    },
     "console": {
       "source": "console.c",
       "kind": "library"

@@ -292,3 +292,39 @@ https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.sumprecise
 https://tc39.es/ecma262/multipage/abstract-operations.html#sec-iteratorclose
 No external implementation code was copied. Upstream xsum (MIT) remains
 unnecessary because the shared bounded accumulator already owns exact sums.
+
+## Date library entries
+
+With `ziran/javascript` in the project's dependencies, add these mappings to `ziran.toml` and run `ziran update`.
+
+```toml
+[imports]
+"date-fns" = "ziran/javascript/date-fns"
+dayjs = "ziran/javascript/dayjs"
+luxon = "ziran/javascript/luxon"
+```
+
+```js
+import { addMonths, format, parseISO } from "date-fns";
+import dayjs from "dayjs";
+import { DateTime } from "luxon";
+
+const input = "2024-01-31";
+console.log(format(addMonths(parseISO(input), 1), "yyyy-MM-dd"));
+console.log(dayjs(input).add(1, "month").format("YYYY-MM-DD"));
+console.log(DateTime.fromISO(input, { zone: "utc" }).plus({ months: 1 }).toISODate());
+```
+
+These C99 adapters use the existing Date entry and `ziran/time` Gregorian arithmetic.
+The MIT-licensed reference packages date-fns 4.1.0, Day.js 1.11.13 and Luxon 3.6.1
+run only in the differential tests. C `struct tm` has no millisecond precision
+and `mktime` rolls overflowing dates into the next month. These entries clamp
+month additions and preserve the input. Day.js also exports `dayjs` for callers
+that need a named binding.
+
+Scope includes extended calendar ISO inputs, integer shifts, year/month/day
+boundaries and numeric date and clock patterns. Day.js and date-fns use local
+time. Luxon supports local and UTC. Localized tokens, other Luxon zones,
+plugins, package subpaths and full option overloads are outside this subset.
+See `tests/coverage/dates/js_libraries_inventory.json` in the SDK for the
+members compared and the remaining inventory.

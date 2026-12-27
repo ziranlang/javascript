@@ -391,16 +391,28 @@ static void iso_zone_syntax(const char *id) {
 static IsoTime iso_parse(const char *p, int kind, Value options) {
   IsoTime t = {.date = {1972, 1, 1}};
   size_t leading = strspn(p, "0123456789");
-  int date_prefix =
-      *p == '+' || *p == '-' || leading >= 8 || (leading == 4 && p[4] == '-');
+  int date_prefix = *p == '+' || *p == '-' || leading >= 8 ||
+                    (leading == 4 && p[4] == '-' &&
+                     (kind != T_TIME || (strlen(p) > 7 && p[7] == '-')));
   int time_only = kind == T_TIME && !date_prefix;
-  // An unprefixed time must not also be a valid month-day or year-month.
-  if (time_only && (leading == 4 || leading == 6)) {
+  /* Ignore annotations, but keep an offset when checking whether the whole
+   * string also spells a month-day or year-month. 2020-0101 is a time. */
+  if (time_only && (leading == 2 || leading == 4 || leading == 6)) {
     const char *digits = p;
-    int first = date_digits(&digits, 2), second = date_digits(&digits, 2);
-    int month = leading == 6 ? date_digits(&digits, 2) : 0;
-    if ((leading == 4 && second > 0 && second <= iso_days(1972, first)) ||
-        (month >= 1 && month <= 12)) {
+    int first = date_digits(&digits, 2);
+    if (leading == 2 && *digits == '-') {
+      digits++;
+    }
+    int second = date_digits(&digits, 2);
+    int month = -1;
+    if (leading == 6 || (leading == 4 && *digits == '-')) {
+      digits += leading == 4;
+      month = date_digits(&digits, 2);
+    }
+    if ((!*digits || *digits == '[') &&
+        ((month < 0 && first >= 1 && first <= 12 && second >= 1 &&
+          second <= iso_days(1972, first)) ||
+         (month >= 1 && month <= 12))) {
       temporal_range("ambiguous ISO time, use a T prefix");
     }
   }

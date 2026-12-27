@@ -856,6 +856,14 @@ static Value temporal_round_calendar(IsoTime start, IsoTime end, int largest,
   int64_t next = count + direction * increment;
   if (span_sign(rest)) {
     IsoTime far = temporal_boundary(start, base + next * factor, factor ? 0 : next);
+    /* Constraining a short month can put its last day just before the
+     * destination, for example January 31 plus a month and ten hours. */
+    if (factor && span_sign(temporal_distance(far, end)) == direction) {
+      count = next;
+      rest = span_magnitude(temporal_distance(far, end));
+      next += direction * increment;
+      far = temporal_boundary(start, base + next * factor, 0);
+    }
     Span remaining = span_magnitude(temporal_distance(far, end));
     comparison = span_compare(rest, remaining);
     at_next = !span_sign(remaining);
@@ -880,6 +888,30 @@ static Value temporal_round_calendar(IsoTime start, IsoTime end, int largest,
   }
   result.fields[1] = sign * months;
   return temporal_create(T_DURATION, &result);
+}
+
+/* A zoned duration counts whole local days separately. Only the clock
+ * remainder determines parity when a tie rounds to an even multiple. */
+static Value temporal_round_zoned_time(IsoTime start, IsoTime end, int smallest,
+                                       int increment, Value mode, int since) {
+  int direction = temporal_compare(iso_utc(end), iso_utc(start));
+  int64_t rest;
+  int days = duration_whole_days(start, end, direction, &rest);
+  int64_t step = temporal_round_step(smallest, increment);
+  Span rounded = duration_round_ns(span_of(0, since ? -rest : rest), step,
+                                   absent(mode) ? zx("trunc") : mode);
+  if (direction && (smallest != 9 || increment != 1)) {
+    IsoTime anchor = duration_day_anchor(start, days);
+    IsoTime next = duration_day_anchor(start, days + direction);
+    Span day = temporal_distance(anchor, next);
+    if (span_compare(span_magnitude(rounded), span_magnitude(day)) >= 0) {
+      days += direction;
+      rounded = span_add(rounded, since ? day : span_negate(day));
+    }
+  }
+  TemporalDuration d = duration_balance(rounded, 4);
+  d.fields[3] = since ? -days : days;
+  return temporal_create(T_DURATION, &d);
 }
 
 static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value options,
@@ -913,24 +945,7 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
       temporal_range("calendar differences require the same time zone");
     }
     if (largest == 3 && smallest >= 4) {
-      int direction = temporal_compare(iso_utc(end), iso_utc(start));
-      int64_t rest;
-      int days = duration_whole_days(start, end, direction, &rest);
-      int64_t step = temporal_round_step(smallest, increment);
-      Span rounded = duration_round_ns(span_of(0, since ? -rest : rest), step,
-                                       absent(mode) ? zx("trunc") : mode);
-      if (direction && (smallest != 9 || increment != 1)) {
-        IsoTime anchor = duration_day_anchor(start, days);
-        IsoTime next = duration_day_anchor(start, days + direction);
-        Span day = temporal_distance(anchor, next);
-        if (span_compare(span_magnitude(rounded), span_magnitude(day)) >= 0) {
-          days += direction;
-          rounded = span_add(rounded, since ? day : span_negate(day));
-        }
-      }
-      TemporalDuration d = duration_balance(rounded, 4);
-      d.fields[3] = since ? -days : days;
-      return temporal_create(T_DURATION, &d);
+      return temporal_round_zoned_time(start, end, smallest, increment, mode, since);
     }
     if (largest >= 4) {
       start = iso_utc(start);
@@ -948,6 +963,7 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
     return temporal_round_calendar(start, end, largest, smallest, increment,
                                    absent(mode) ? zx("trunc") : mode, since);
   }
+  IsoDate origin = start.date;
   int months = 0;
   if (largest < 2) {
     months = temporal_months(start, end, temporal_compare(end, start));
@@ -967,6 +983,18 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
   } else {
     int64_t step = temporal_round_step(smallest, increment);
     ns = duration_round_ns(since ? span_negate(ns) : ns, step, mode);
+  }
+  /* A rounded clock remainder can carry the last day into a new month.
+   * Compare against the boundary from the original date to preserve its day. */
+  if (largest < 2 && llabs(ns.days) > abs(days)) {
+    int sign = since ? -1 : 1;
+    int direction = span_sign(ns);
+    int next = sign * (months + direction);
+    int length = iso_day(iso_add_months(origin, next)) - iso_day(start.date);
+    if (llabs(ns.days) >= abs(length)) {
+      months += direction;
+      ns = span_of(ns.days - sign * length, ns.ns);
+    }
   }
   TemporalDuration d = duration_balance(ns, largest < 2 ? 3 : largest);
   if (largest == 0) {
@@ -1023,8 +1051,12 @@ static Value temporal_duration_method(const TemporalDuration *d, Value name,
                                      mode, 0);
     }
     Span ns;
-    if (smallest == 3 && relative.zoned && largest == 3) {
+    if (relative.zoned && largest == 3) {
       IsoTime end = temporal_add(T_ZONED, relative.start, d, 0, zx_undefined());
+      if (smallest > 3) {
+        return temporal_round_zoned_time(relative.start, end, smallest, increment, mode,
+                                         0);
+      }
       ns = temporal_round_days(span_of(0, 0), &relative.start, end, increment, mode, 0);
     } else {
       ns = duration_relative_ns(d, relative, largest);

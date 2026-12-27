@@ -89,3 +89,43 @@ check(
   }),
   "P1D"
 );
+check(
+  Temporal.Duration.from("P1MT10H").round({
+    relativeTo: start,
+    smallestUnit: "month",
+    roundingMode: "expand"
+  }),
+  "P2M"
+);
+check(
+  Temporal.Duration.from("P3DT12H").round({
+    relativeTo: "1970-01-01T00:00Z[UTC]",
+    smallestUnit: "hour",
+    roundingIncrement: 8,
+    roundingMode: "halfEven"
+  }),
+  "P3DT16H"
+);
+check(
+  midnight.until("2025-12-31T23:59:59.999999999", {
+    largestUnit: "year",
+    smallestUnit: "microsecond",
+    roundingMode: "expand"
+  }),
+  "P2Y"
+);
+for (const ambiguous of ["12-14", "2021-12", "0229", "202112[UTC]"]) {
+  let rejected = false;
+  try {
+    Temporal.PlainTime.from(ambiguous);
+  } catch (error) {
+    rejected = error instanceof RangeError;
+  }
+  if (!rejected) {
+    throw new Error(`Expected ambiguous time ${ambiguous} to be rejected`);
+  }
+  Temporal.PlainTime.from("T" + ambiguous);
+}
+if (Temporal.PlainTime.from("2021-13").hour !== 20) {
+  throw new Error("Unambiguous time with offset");
+}

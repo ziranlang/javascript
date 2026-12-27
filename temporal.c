@@ -35,7 +35,7 @@ static const int temporal_limits[] = {24, 60, 60, 1000, 1000, 1000};
 
 /* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, make_bigint;
-static Value temporal_object, prototypes;
+static Value temporal_object, temporal_global, prototypes;
 
 #include "locale_options.h"
 #include "locale_date.h"
@@ -1735,7 +1735,8 @@ static Value temporal_class(Value proto, int kind) {
 }
 
 static Value getTemporal(void) {
-  return temporal_object;
+  return absent(temporal_global) ? temporal_object
+                                 : zx_get(temporal_global, "Temporal");
 }
 
 /* For Date.prototype.toTemporalInstant. */
@@ -1744,7 +1745,7 @@ static Value instantFromMilliseconds(double time) {
                          zx_list(zx_undefined(), time));
 }
 
-static void installTemporal(void) {
+static void installTemporal(Value global) {
   static const struct {
     const char *name;
     int kind;
@@ -1753,6 +1754,13 @@ static void installTemporal(void) {
                 {"plainDateTimeISO", T_DATETIME}, {"zonedDateTimeISO", T_ZONED}};
 
   if (!absent(temporal_object)) {
+    /* Re-reading the global must preserve replacements and deletions. */
+    if (absent(temporal_global) && !absent(global)) {
+      define_builtin_property(
+          global, zx("Temporal"),
+          zx_props("value", temporal_object, "writable", 1, "configurable", 1));
+      temporal_global = global;
+    }
     return;
   }
   engine_install();
@@ -1792,6 +1800,7 @@ static void installTemporal(void) {
 static void zx_module_init(void) {
   temporal_zones = zx_object();
   temporal_object = zx_undefined();
+  temporal_global = zx_undefined();
   zxv_export("getTemporal", zxv_callback(getTemporal));
   zxv_export("installTemporal", zxv_callback(installTemporal));
   zxv_export("instantFromMilliseconds", zxv_callback(instantFromMilliseconds));

@@ -446,7 +446,12 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
       t.date.day = date_digits(&p, 2);
     }
   }
-  if (kind == T_YEAR_MONTH) {
+  if (kind == T_MONTH_DAY) {
+    /* Check that this day exists in the input year. The result uses 1972. */
+    if (t.date.day < 1 || t.date.day > iso_days(t.date.year, t.date.month)) {
+      temporal_range("invalid ISO month and day");
+    }
+  } else if (kind == T_YEAR_MONTH) {
     iso_validate_month(t.date);
   } else {
     iso_validate(t.date);
@@ -525,7 +530,7 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
       }
       if (!calendar && kind != T_INSTANT && kind != T_TIME && kind != T_ZONE_ID &&
           !iso_identifier(part + 5, "iso8601")) {
-        if (!iso_identifier(part + 5, "gregory")) {
+        if (month_day || !iso_identifier(part + 5, "gregory")) {
           temporal_range("unsupported calendar");
         }
         t.gregory = 1;
@@ -562,6 +567,9 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
     t = iso_utc(t);
   }
   if (kind == T_MONTH_DAY) {
+    if (t.gregory) {
+      iso_validate(t.date);
+    }
     t.date.year = 1972;
   }
   if (kind == T_YEAR_MONTH) {

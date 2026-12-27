@@ -26,7 +26,7 @@ static int temporal_unit(Value name) {
 }
 
 static int temporal_required_unit(Value options, const char *key) {
-  Value name = zxv_is_string(options) ? options : temporal_option(options, key);
+  Value name = zxv_is_string(options) ? options : temporal_string_option(options, key);
   if (!absent(options) && absent(name)) {
     temporal_range("missing required Temporal unit");
   }

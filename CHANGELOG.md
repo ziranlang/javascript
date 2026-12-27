@@ -43,7 +43,7 @@
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Short decimal texts become numbers many times faster.
 - The operators' rules for objects, strings, BigInts and symbols are a C module, linked only when a program can need it.
-- `Temporal` rounds differences and durations to calendar years, months and weeks. It supports exact totals, standard function lengths and names, localized numeric dates and clocks, and short English durations.
+- `Temporal` rounds differences and durations to calendar years, months and weeks. It converts constructor and formatting options in order and checks leap days across the full ISO year range. It supports exact totals, localized dates and clocks, and short English durations.
 - Supply the complete `Date` class, including `getYear`, `setYear` and `toGMTString`.
 - `Iterator` with its helpers, `concat`, `zip` and `zipKeyed` is a C module, linked only when used. Async iterators get `Symbol.asyncDispose` with the async stack.
 - Promises are a C module now: `then`, subclasses and the combinators run over neutral awaitables of the engine.

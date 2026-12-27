@@ -335,6 +335,11 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
       }
     }
     if (!absent(year)) {
+      /* For ISO month-days only leap status matters. Reduce before the
+       * integer conversion so even a large finite year can constrain Feb 29. */
+      if (kind == T_MONTH_DAY && !t.gregory) {
+        y = fmod(y, 400);
+      }
       if (y < -271821 || y > 275760) {
         temporal_range("Temporal component out of range");
       }
@@ -451,7 +456,11 @@ static Value temporal_new(int kind, const Value *args, int n) {
     TemporalDuration d = {0};
     for (int i = 0; i < n && i < 10; i++) {
       if (!absent(args[i])) {
-        d.fields[i] = number_of(args[i]) + 0.0;
+        double value = number_of(args[i]);
+        if (!isfinite(value) || value != trunc(value)) {
+          temporal_range("expected an integral duration field");
+        }
+        d.fields[i] = value + 0.0;
       }
     }
     duration_validate(&d);
@@ -474,22 +483,11 @@ static Value temporal_new(int kind, const Value *args, int n) {
     t.time = temporal_clock(args, n, 1, 0);
   } else {
     int md = kind == T_MONTH_DAY, ym = kind == T_YEAR_MONTH;
-    if (n < (md || ym ? 2 : 3)) {
-      type_error("missing date fields");
-    }
-    Value reference = temporal_arg(args, n, 3);
-    if (!md || !absent(reference)) {
-      t.date.year = temporal_int(md ? reference : args[0], -271821, 275760);
-    }
-    t.date.month = temporal_int(args[md ? 0 : 1], 1, 12);
-    if (!ym || !absent(reference)) {
-      t.date.day = temporal_int(ym ? reference : args[md ? 1 : 2], 1, 31);
-    }
-    if (ym) {
-      iso_validate_month(t.date);
-    } else {
-      iso_validate(t.date);
-    }
+    /* Convert in argument order. An omitted required field converts like
+     * undefined. The optional reference year or day follows the calendar. */
+    double year = md ? 1972 : temporal_truncated(temporal_arg(args, n, 0), 0);
+    double month = temporal_truncated(temporal_arg(args, n, md ? 0 : 1), 0);
+    double day = ym ? 1 : temporal_truncated(temporal_arg(args, n, md ? 1 : 2), 0);
     if (kind == T_DATETIME) {
       t.time = temporal_clock(args + 3, n - 3, 1, 0);
     }
@@ -498,6 +496,22 @@ static Value temporal_new(int kind, const Value *args, int n) {
                                                : md || ym         ? 2
                                                                   : 3),
                                   0);
+    Value reference = temporal_arg(args, n, 3);
+    if (md && !absent(reference)) {
+      year = temporal_truncated(reference, 0);
+    } else if (ym && !absent(reference)) {
+      day = temporal_truncated(reference, 0);
+    }
+    if (year < -271821 || year > 275760 || month < 1 || month > 12 || day < 1 ||
+        day > 31) {
+      temporal_range("Temporal component out of range");
+    }
+    t.date = (IsoDate){(int)year, (int)month, (int)day};
+    if (ym) {
+      iso_validate_month(t.date);
+    } else {
+      iso_validate(t.date);
+    }
   }
   return temporal_create(kind, &t);
 }
@@ -558,10 +572,11 @@ static int temporal_fraction_digits(Value value) {
     return -1;
   }
   if (!zxv_is_number(value)) {
+    value = to_primitive(value, primitive_key, HINT_STRING);
     if (symbol(value)) {
       type_error("cannot convert a symbol to a string");
     }
-    if (!named(value, "auto")) {
+    if (!named(zx_text(value), "auto")) {
       temporal_range("invalid fractionalSecondDigits");
     }
     return -1;
@@ -585,7 +600,8 @@ static Value temporal_string(Value value, Value options) {
   int digits = -1, minute = 0, explicit_zone = 0;
   Value calendar = kind == T_TIME || kind == T_INSTANT || kind == T_DURATION
                        ? zx_undefined()
-                       : temporal_option(options, "calendarName");
+                       : temporal_string_option(options, "calendarName");
+  Value display = zx_undefined(), name = zx_undefined();
   int show_calendar = named(calendar, "always") || named(calendar, "critical");
   if (!show_calendar && !absent(calendar) && !named(calendar, "auto") &&
       !named(calendar, "never")) {
@@ -595,8 +611,24 @@ static Value temporal_string(Value value, Value options) {
       kind == T_DURATION) {
     int precision =
         temporal_fraction_digits(temporal_option(options, "fractionalSecondDigits"));
+    if (kind == T_ZONED) {
+      display = temporal_string_option(options, "offset");
+      if (!absent(display) && !named(display, "auto") && !named(display, "never")) {
+        temporal_range("invalid offset display option");
+      }
+    }
     Value mode = temporal_string_option(options, "roundingMode");
-    Value unit = temporal_option(options, "smallestUnit");
+    Value unit = temporal_string_option(options, "smallestUnit");
+    Value zone =
+        kind == T_INSTANT ? temporal_option(options, "timeZone") : zx_undefined();
+    if (kind == T_ZONED) {
+      name = temporal_string_option(options, "timeZoneName");
+      if (!absent(name) && !named(name, "auto") && !named(name, "critical") &&
+          !named(name, "never")) {
+        temporal_range("invalid timeZoneName");
+      }
+    }
+    /* Read the zone option before checking whether this unit can be displayed. */
     int64_t step = 1;
     if (!absent(unit)) {
       int index = temporal_unit(unit);
@@ -617,13 +649,10 @@ static Value temporal_string(Value value, Value options) {
                              absent(mode) ? zx("trunc") : mode);
     }
     temporal_round(kind, &t, step, mode, 0);
-    if (kind == T_INSTANT) {
-      Value zone = temporal_option(options, "timeZone");
-      if (!absent(zone)) {
-        iso_set_zone(&t, zone);
-        iso_project(&t);
-        explicit_zone = 1;
-      }
+    if (!absent(zone)) {
+      iso_set_zone(&t, zone);
+      iso_project(&t);
+      explicit_zone = 1;
     }
   }
   char out[640] = {0};
@@ -667,21 +696,15 @@ static Value temporal_string(Value value, Value options) {
   if (kind == T_ZONED) {
     char offset[16];
     iso_offset_text(offset, iso_minute_offset(t.offset));
-    Value display = temporal_option(options, "offset");
-    if (absent(display) || named(display, "auto")) {
+    if (!named(display, "never")) {
       len += snprintf(out + len, sizeof out - len, "%s", offset);
-    } else if (!named(display, "never")) {
-      temporal_range("invalid offset display option");
     }
-    Value name = temporal_option(options, "timeZoneName");
-    if (absent(name) || named(name, "auto") || named(name, "critical")) {
+    if (!named(name, "never")) {
       char key[512];
       const char *id = t.region ? temporal_ascii(zx_get(t.zone, "key"), key, sizeof key)
                                 : (t.utc ? "UTC" : offset);
       len += snprintf(out + len, sizeof out - len, "[%s%s]",
                       named(name, "critical") ? "!" : "", id);
-    } else if (!named(name, "never")) {
-      temporal_range("invalid timeZoneName");
     }
   }
   if (show_calendar) {
@@ -695,6 +718,7 @@ static Value temporal_string(Value value, Value options) {
 static IsoTime temporal_add(int kind, IsoTime t, const TemporalDuration *d,
                             int subtract, Value options) {
   int sign = subtract ? -1 : 1;
+  int reject = kind != T_INSTANT && kind != T_TIME && temporal_reject(options);
   if (kind == T_YEAR_MONTH) {
     for (int i = 2; i < 10; i++) {
       if (d->fields[i]) {
@@ -713,9 +737,9 @@ static IsoTime temporal_add(int kind, IsoTime t, const TemporalDuration *d,
   }
   int64_t days = sign * (ns.days + (int64_t)d->fields[2] * 7 + (int64_t)d->fields[3]);
   int64_t months = sign * ((int64_t)d->fields[0] * 12 + (int64_t)d->fields[1]);
-  int reject = kind != T_INSTANT && temporal_reject(options);
   if (kind == T_YEAR_MONTH) {
     t.date.day = duration_sign(d) * sign < 0 ? iso_days(t.date.year, t.date.month) : 1;
+    iso_validate(t.date);
   }
   IsoDate anchor = iso_add_months(t.date, months);
   if (reject && kind != T_YEAR_MONTH && anchor.day != t.date.day) {
@@ -1236,8 +1260,9 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     iso_utc(t);
     kind = T_ZONED;
   } else if (named(name, "getTimeZoneTransition")) {
-    Value direction = zxv_is_string(arg) ? arg : temporal_option(arg, "direction");
-    if (absent(arg) || symbol(direction)) {
+    Value direction =
+        zxv_is_string(arg) ? arg : temporal_string_option(arg, "direction");
+    if (absent(arg)) {
       type_error("transition direction is required");
     }
     if (!named(direction, "next") && !named(direction, "previous")) {

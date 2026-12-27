@@ -595,7 +595,7 @@ static Value temporal_string(Value value, Value options) {
       kind == T_DURATION) {
     int precision =
         temporal_fraction_digits(temporal_option(options, "fractionalSecondDigits"));
-    Value mode = temporal_option(options, "roundingMode");
+    Value mode = temporal_string_option(options, "roundingMode");
     Value unit = temporal_option(options, "smallestUnit");
     int64_t step = 1;
     if (!absent(unit)) {
@@ -756,13 +756,130 @@ static IsoTime temporal_add(int kind, IsoTime t, const TemporalDuration *d,
   return t;
 }
 
-static int64_t temporal_round_step(int unit, Value increment) {
-  int n = absent(increment) ? 1 : temporal_int(increment, 1, 1000000000);
-  if (unit < 3 || (unit == 3 && n > INT64_MAX / NS_DAY) ||
-      (unit > 3 && (n >= temporal_limits[unit - 4] || temporal_limits[unit - 4] % n))) {
+static int temporal_increment(Value options) {
+  Value value = temporal_option(options, "roundingIncrement");
+  return absent(value) ? 1 : temporal_int(value, 1, 1000000000);
+}
+
+static int64_t temporal_round_step(int unit, int n) {
+  if (unit < 4 || n >= temporal_limits[unit - 4] || temporal_limits[unit - 4] % n) {
     temporal_range("invalid rounding increment");
   }
   return n * temporal_sizes[unit];
+}
+
+/* Count whole ISO months before constraining the day. January 31 through
+ * February 29 is 29 days, even though adding one month also reaches it. */
+static int temporal_months(IsoTime start, IsoTime end, int direction) {
+  int months =
+      (end.date.year - start.date.year) * 12 + end.date.month - start.date.month;
+  int days = end.date.day - start.date.day;
+  if (months &&
+      (days * direction < 0 || (!days && (end.time - start.time) * direction < 0))) {
+    months -= direction;
+  }
+  return months;
+}
+
+static Span temporal_distance(IsoTime start, IsoTime end) {
+  return span_of(iso_day(end.date) - iso_day(start.date),
+                 end.time - start.time + (start.offset - end.offset) * NS_SECOND);
+}
+
+/* The full range of day increments cannot be represented in int64 nanoseconds.
+ * For zoned days compare the two local boundaries on the instant timeline. */
+static Span temporal_round_days(Span elapsed, const IsoTime *zone, IsoTime end,
+                                int increment, Value mode, int since) {
+  int direction = span_sign(elapsed);
+  int64_t days = elapsed.days;
+  if (zone) {
+    int64_t rest;
+    direction = span_sign(temporal_distance(*zone, end));
+    days = duration_whole_days(*zone, end, direction, &rest);
+  }
+  int64_t count = days / increment;
+  int64_t lower = count * increment;
+  int64_t upper = lower + direction * increment;
+  Span before = zone ? temporal_distance(duration_day_anchor(*zone, (int)lower), end)
+                     : span_add(elapsed, span_of(-lower, 0));
+  Span after = zone ? temporal_distance(duration_day_anchor(*zone, (int)upper), end)
+                    : span_add(elapsed, span_of(-upper, 0));
+  int comparison = span_compare(span_magnitude(before), span_magnitude(after));
+  int up = temporal_round_direction(mode, since ? direction > 0 : direction < 0,
+                                    count % 2 != 0, comparison);
+  days = up && span_sign(before) ? upper : lower;
+  return span_of(since ? -days : days, 0);
+}
+
+/* Construct each endpoint from the receiver. Repeated month additions would
+ * drift at short months, and a zoned calendar week need not last 168 hours. */
+static IsoTime temporal_boundary(IsoTime start, int64_t months, int64_t weeks) {
+  if (months || weeks) {
+    start.date = iso_add_months(start.date, months);
+    start.date = iso_date(iso_day(start.date) + 7 * weeks);
+    if (start.region) {
+      iso_compatible(&start);
+    }
+  }
+  return start;
+}
+
+static Value temporal_round_calendar(IsoTime start, IsoTime end, int largest,
+                                     int smallest, int increment, Value mode,
+                                     int since) {
+  int direction = span_sign(temporal_distance(start, end));
+  int sign = since ? -1 : 1;
+  int months = largest < 2 ? temporal_months(start, end, direction) : 0;
+  int base = 0;
+  int64_t count;
+  if (smallest == 2) {
+    base = months;
+    int days = iso_day(end.date) - iso_day(iso_add_months(start.date, base));
+    count = days / 7;
+    if (count &&
+        span_sign(temporal_distance(temporal_boundary(start, base, count), end)) *
+                direction <
+            0) {
+      count -= direction;
+    }
+  } else if (smallest == 1) {
+    base = largest == 0 ? months / 12 * 12 : 0;
+    count = months - base;
+  } else {
+    count = months / 12;
+  }
+  int factor = smallest == 0 ? 12 : smallest == 1 ? 1 : 0;
+  count = count / increment * increment;
+  IsoTime near = temporal_boundary(start, base + count * factor, factor ? 0 : count);
+  Span rest = span_magnitude(temporal_distance(near, end));
+  int comparison = -1, at_next = 0;
+  int64_t next = count + direction * increment;
+  if (span_sign(rest)) {
+    IsoTime far = temporal_boundary(start, base + next * factor, factor ? 0 : next);
+    Span remaining = span_magnitude(temporal_distance(far, end));
+    comparison = span_compare(rest, remaining);
+    at_next = !span_sign(remaining);
+  }
+  int up = temporal_round_direction(mode, sign * direction < 0,
+                                    count / increment % 2 != 0, comparison);
+  if (span_sign(rest) && (up || at_next)) {
+    count = next;
+  }
+  TemporalDuration result = {0};
+  if (smallest == 2) {
+    result.fields[2] = sign * count;
+  } else if (smallest == 1 && largest == 0 && (count >= 12 || count <= -12)) {
+    /* A month increment can jump past the next year boundary. */
+    months = base + 12 * direction;
+  } else {
+    months = (int)(base + factor * count);
+  }
+  if (largest == 0) {
+    result.fields[0] = sign * (months / 12);
+    months %= 12;
+  }
+  result.fields[1] = sign * months;
+  return temporal_create(T_DURATION, &result);
 }
 
 static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value options,
@@ -775,10 +892,10 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
                 : kind == T_YEAR_MONTH                 ? 0
                 : kind == T_DATE || kind == T_DATETIME ? 3
                                                        : 4;
-  Value unit = temporal_option(options, "largestUnit");
-  Value increment = temporal_option(options, "roundingIncrement");
-  Value mode = temporal_option(options, "roundingMode");
-  Value small = temporal_option(options, "smallestUnit");
+  Value unit = temporal_string_option(options, "largestUnit");
+  int increment = temporal_increment(options);
+  Value mode = temporal_string_option(options, "roundingMode");
+  Value small = temporal_string_option(options, "smallestUnit");
   if (!absent(small)) {
     smallest = temporal_unit(small);
   }
@@ -795,13 +912,22 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
     if (largest < 4 && !iso_same_zone(start, end)) {
       temporal_range("calendar differences require the same time zone");
     }
-    if (start.region && largest == 3 && smallest >= 4) {
+    if (largest == 3 && smallest >= 4) {
       int direction = temporal_compare(iso_utc(end), iso_utc(start));
       int64_t rest;
       int days = duration_whole_days(start, end, direction, &rest);
       int64_t step = temporal_round_step(smallest, increment);
       Span rounded = duration_round_ns(span_of(0, since ? -rest : rest), step,
                                        absent(mode) ? zx("trunc") : mode);
+      if (direction && (smallest != 9 || increment != 1)) {
+        IsoTime anchor = duration_day_anchor(start, days);
+        IsoTime next = duration_day_anchor(start, days + direction);
+        Span day = temporal_distance(anchor, next);
+        if (span_compare(span_magnitude(rounded), span_magnitude(day)) >= 0) {
+          days += direction;
+          rounded = span_add(rounded, since ? day : span_negate(day));
+        }
+      }
       TemporalDuration d = duration_balance(rounded, 4);
       d.fields[3] = since ? -days : days;
       return temporal_create(T_DURATION, &d);
@@ -813,39 +939,34 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
   }
   if (kind == T_YEAR_MONTH) {
     start.date.day = end.date.day = 1;
+    if (temporal_compare(start, end)) {
+      iso_validate(start.date);
+      iso_validate(end.date);
+    }
+  }
+  if (smallest < 3) {
+    return temporal_round_calendar(start, end, largest, smallest, increment,
+                                   absent(mode) ? zx("trunc") : mode, since);
   }
   int months = 0;
   if (largest < 2) {
-    months = (end.date.year - start.date.year) * 12 + end.date.month - start.date.month;
-    IsoTime anchor = start;
-    anchor.date = iso_add_months(start.date, months);
-    int direction = temporal_compare(end, start);
-    if (temporal_compare(anchor, end) * direction > 0) {
-      months -= direction;
-      anchor.date = iso_add_months(start.date, months);
-    }
-    start = anchor;
+    months = temporal_months(start, end, temporal_compare(end, start));
+    start.date = iso_add_months(start.date, months);
   }
   int days = iso_day(end.date) - iso_day(start.date);
   Span ns = span_of(days, end.time - start.time);
-  // Calendar anchors are relative to the receiver. Round the remaining
-  // time in the result's direction so ceil/floor also work for since().
+  if (absent(mode)) {
+    mode = zx("trunc");
+  }
   if (since) {
     months = -months;
-    ns = span_negate(ns);
   }
-  if (smallest >= 3) {
-    int64_t step = temporal_round_step(smallest, increment);
-    ns = duration_round_ns(ns, step, absent(mode) ? zx("trunc") : mode);
-  } else if (smallest == 2 && absent(increment) && absent(mode)) {
-    ns = duration_round_ns(ns, 7 * NS_DAY, zx("trunc"));
-  } else if (smallest <= 1 && absent(increment) && absent(mode)) {
-    if (smallest == 0) {
-      months = months / 12 * 12;
-    }
-    ns = span_of(0, 0);
+  if (smallest == 3) {
+    ns = temporal_round_days(ns, kind == T_ZONED ? &start : NULL, end, increment, mode,
+                             since);
   } else {
-    temporal_range("unsupported calendar rounding");
+    int64_t step = temporal_round_step(smallest, increment);
+    ns = duration_round_ns(since ? span_negate(ns) : ns, step, mode);
   }
   TemporalDuration d = duration_balance(ns, largest < 2 ? 3 : largest);
   if (largest == 0) {
@@ -876,7 +997,7 @@ static Value temporal_duration_method(const TemporalDuration *d, Value name,
     Value options = direct ? zx_undefined() : arg;
     Value large = temporal_string_option(options, "largestUnit");
     DurationRelative relative = duration_relative(options);
-    Value increment = temporal_option(options, "roundingIncrement");
+    int increment = temporal_increment(options);
     Value mode = temporal_string_option(options, "roundingMode");
     Value small = direct ? arg : temporal_string_option(options, "smallestUnit");
     if (absent(small) && absent(large)) {
@@ -889,15 +1010,30 @@ static Value temporal_duration_method(const TemporalDuration *d, Value name,
     } else if (smallest < largest) {
       largest = smallest;
     }
-    if (largest > smallest) {
+    if (largest > smallest || (smallest <= 3 && largest != smallest && increment > 1)) {
       temporal_range("invalid rounding units");
     }
-    Span ns = duration_relative_ns(d, relative, largest);
     if (absent(mode)) {
       mode = zx("halfExpand");
     }
-    int64_t step = temporal_round_step(smallest, increment);
-    ns = duration_round_ns(ns, step, mode);
+    if (smallest < 3 && relative.present) {
+      IsoTime end = temporal_add(relative.zoned ? T_ZONED : T_DATETIME, relative.start,
+                                 d, 0, zx_undefined());
+      return temporal_round_calendar(relative.start, end, largest, smallest, increment,
+                                     mode, 0);
+    }
+    Span ns;
+    if (smallest == 3 && relative.zoned && largest == 3) {
+      IsoTime end = temporal_add(T_ZONED, relative.start, d, 0, zx_undefined());
+      ns = temporal_round_days(span_of(0, 0), &relative.start, end, increment, mode, 0);
+    } else {
+      ns = duration_relative_ns(d, relative, largest);
+      if (smallest == 3) {
+        ns = temporal_round_days(ns, NULL, relative.start, increment, mode, 0);
+      } else {
+        ns = duration_round_ns(ns, temporal_round_step(smallest, increment), mode);
+      }
+    }
     if (largest < 2) {
       /* Find the last whole month from the original anchor. Adding each
        * month in turn would drift for dates at the end of the month. */
@@ -1126,24 +1262,32 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     kind = T_DATE;
   } else if (named(name, "round")) {
     int direct = zxv_is_string(arg);
-    int unit = temporal_required_unit(arg, "smallestUnit");
+    if (absent(arg)) {
+      type_error("rounding options are required");
+    }
+    Value options = direct ? zx_undefined() : arg;
+    int increment = temporal_increment(options);
+    Value mode = temporal_string_option(options, "roundingMode");
+    Value small = direct ? arg : temporal_string_option(options, "smallestUnit");
+    if (absent(small)) {
+      temporal_range("missing required Temporal unit");
+    }
+    int unit = temporal_unit(small);
     if (unit < 3 || (unit == 3 && (kind == T_TIME || kind == T_INSTANT))) {
       temporal_range("invalid rounding unit");
     }
-    Value value = direct ? zx_undefined() : temporal_option(arg, "roundingIncrement");
     int max = kind == T_INSTANT ? (int)fmin(1000000000, NS_DAY / temporal_sizes[unit])
               : unit == 3       ? 1
                                 : temporal_limits[unit - 4];
-    int increment = absent(value) ? 1 : temporal_int(value, 1, max);
-    if ((kind == T_INSTANT ? (NS_DAY / temporal_sizes[unit]) % increment
+    if (increment > max ||
+        (kind == T_INSTANT ? (NS_DAY / temporal_sizes[unit]) % increment
                            : max % increment || (max > 1 && increment == max))) {
       temporal_range("invalid rounding increment");
     }
     if (kind == T_ZONED && unit == 3) {
       iso_day_boundaries(t);
     }
-    temporal_round(kind, &t, increment * temporal_sizes[unit],
-                   direct ? zx_undefined() : temporal_option(arg, "roundingMode"), 1);
+    temporal_round(kind, &t, increment * temporal_sizes[unit], mode, 1);
   } else if (named(name, "startOfDay")) {
     iso_midnight(&t);
     iso_utc(t);

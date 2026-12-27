@@ -197,8 +197,7 @@ static TemporalDuration duration_add(const TemporalDuration *a,
 
 /* Round a signed duration away from or toward zero. Wall-clock rounding
  * uses the same tie rules on a nonnegative count from midnight. */
-static int temporal_round_up(Value mode, int negative, int odd, int64_t remainder,
-                             int64_t step) {
+static int temporal_round_direction(Value mode, int negative, int odd, int comparison) {
   if (named(mode, "ceil")) {
     return !negative;
   }
@@ -225,7 +224,14 @@ static int temporal_round_up(Value mode, int negative, int odd, int64_t remainde
   } else {
     temporal_range("invalid roundingMode");
   }
-  return remainder > step - remainder || (remainder == step - remainder && tie);
+  return comparison > 0 || (!comparison && tie);
+}
+
+static int temporal_round_up(Value mode, int negative, int odd, int64_t remainder,
+                             int64_t step) {
+  int64_t other = step - remainder;
+  return temporal_round_direction(mode, negative, odd,
+                                  (remainder > other) - (remainder < other));
 }
 
 static Span duration_round_ns(Span ns, int64_t step, Value mode) {
@@ -378,9 +384,8 @@ static Span duration_relative_ns(const TemporalDuration *d, DurationRelative rel
     iso_shift(&end, rem);
     if (relative.zoned) {
       iso_utc(end);
-      /* A fractional calendar day is measured between adjacent local
-       * times, even when the remaining time is zero. */
-      if (unit >= 0 && unit <= 3) {
+      /* Nonzero spans use adjacent local times to measure fractional days. */
+      if (sign && unit >= 0 && unit <= 3) {
         IsoTime boundary = start;
         boundary.date = iso_date(iso_day(start.date) + whole + (sign < 0 ? -1 : 1));
         iso_utc(boundary);

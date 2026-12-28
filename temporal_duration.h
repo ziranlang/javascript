@@ -432,6 +432,11 @@ static IsoTime duration_day_anchor(IsoTime start, int days) {
 
 static int duration_whole_days(IsoTime start, IsoTime end, int sign, int64_t *rest) {
   int days = iso_day(end.date) - iso_day(start.date);
+  /* Compare the wall clocks before resolving a gap. A skipped hour can
+   * otherwise move the anchor onto the endpoint and add a whole day. */
+  if (days && sign * (end.time - start.time) < 0) {
+    days -= sign;
+  }
   *rest = iso_elapsed(duration_day_anchor(start, days), end);
   while (days && sign * *rest < 0) {
     days -= sign;

@@ -175,3 +175,24 @@ for (const [stamp, amount, largestUnit, smallestUnit, expected] of [
   check(relativeTo.until(end, options), expected);
   check(relativeTo.since(end, options).negated(), expected);
 }
+
+// The skipped 02:30 resolves to 03:30, but the earlier wall clock still
+// prevents a whole month in the backwards difference.
+const afterGap = Temporal.ZonedDateTime.from("2024-04-10T02:30[America/Vancouver]");
+const optionsGap = { largestUnit: "month" };
+for (const [minutes, expected] of [
+  ["29", "P30DT23H1M"],
+  ["30", "P30DT23H"],
+  ["31", "P30DT22H59M"]
+]) {
+  const before = Temporal.ZonedDateTime.from(
+    `2024-03-10T03:${minutes}[America/Vancouver]`
+  );
+  check(afterGap.since(before, optionsGap), expected);
+  check(afterGap.until(before, optionsGap), `-${expected}`);
+  check(before.until(afterGap, optionsGap), expected);
+}
+const fold = Temporal.ZonedDateTime.from("2024-11-03T01:30-08:00[America/Vancouver]");
+const afterFold = Temporal.ZonedDateTime.from("2024-12-03T01:30[America/Vancouver]");
+check(afterFold.since(fold, optionsGap), "P29DT24H");
+check(fold.until(afterFold, optionsGap), "P1M");

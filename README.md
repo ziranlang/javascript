@@ -261,6 +261,9 @@ sorted export names with functions that read the live bindings. String lookups
 other than `then` and key enumeration call the module evaluator. Symbols,
 prototype queries and direct writes leave the module unevaluated. The namespace
 has a null prototype and rejects writes, even to writable export descriptors.
+`deferredRequest(base, specifier, options)` converts a computed specifier with
+string hint, validates the options and resolves dot segments against the
+importing module's image ID. The compiler matches that ID to a linked module.
 
 `math.c` implements the `Math.sumPrecise` iterable adapter in portable C99.
 `createSumPrecise(iteratorKey)` returns a callable bound to the importing realm's

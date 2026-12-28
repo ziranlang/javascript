@@ -484,6 +484,7 @@ static void installProxy(void) {
 #include "deferred_namespace.h"
 
 static void zx_module_init(void) {
+  zxv_export("deferredRequest", zxv_callback(deferredRequest));
   zxv_export("deferredNamespace", zxv_callback(deferredNamespace));
   zxv_export("getProxy", zxv_callback(getProxy));
   zxv_export("installProxy", zxv_callback(installProxy));

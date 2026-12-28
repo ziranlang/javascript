@@ -109,3 +109,70 @@ static Value deferredNamespace(Value evaluate, Value pairs) {
       zxv_bind_method(namespace_type, state));
   return zxv_invoke(exotic_new, methods, record, zx(0), record);
 }
+
+/* The arguments have already been evaluated by the caller. Convert the
+ * specifier before observing options, inside the import promise. Only the
+ * JavaScript modules linked into this image can be resolved here. */
+static Value deferredRequest(Value base, Value specifier, Value options) {
+  Value path = to_text(to_primitive(specifier, primitive_key, HINT_STRING));
+  if (!absent(options)) {
+    if (!object(options)) {
+      type_error("invalid import options");
+    }
+    Value attrs = read_property(options, "with");
+    if (!absent(attrs)) {
+      if (!object(attrs)) {
+        type_error("invalid import attributes");
+      }
+      Value keys = zxv_call1(engine_keys, attrs);
+      int unsupported = 0;
+      for (int i = 0; i < zx_length(keys); i++) {
+        Value key = zx_get(keys, i);
+        if (symbol(key)) {
+          continue;
+        }
+        Value desc = zxv_call2(engine_own, attrs, key);
+        if (!absent(desc) && zx_truth(read_property(desc, "enumerable"))) {
+          Value value = zxv_call3(engine_get, attrs, key, attrs);
+          if (!zxv_is_string(value)) {
+            type_error("import attribute values must be strings");
+          }
+          unsupported = 1;
+        }
+      }
+      if (unsupported) {
+        type_error("unsupported JavaScript import attribute");
+      }
+    }
+  }
+  int length = zx_length(path);
+  if (length < 2 || zxv_char_code(path, 0) != '.' ||
+      (zxv_char_code(path, 1) != '/' && (length < 3 || zxv_char_code(path, 1) != '.' ||
+                                         zxv_char_code(path, 2) != '/'))) {
+    type_error("expected a relative module specifier");
+  }
+  int prefix = zx_length(base);
+  while (prefix && zxv_char_code(base, prefix - 1) != '/') {
+    prefix--;
+  }
+  Value full = zxv_concat(zxv_units(base, 0, prefix), path);
+  Value parts = zx_array();
+  int count = 0;
+  for (int i = 0; i < zx_length(full); i++) {
+    int start = i;
+    while (i < zx_length(full) && zxv_char_code(full, i) != '/') {
+      i++;
+    }
+    Value part = zxv_units(full, start, i - start);
+    if (i == start || zx_equal(part, ".")) {
+      continue;
+    }
+    if (zx_equal(part, "..") && count && !zx_equal(zx_get(parts, count - 1), "..")) {
+      count--;
+    } else {
+      zx_set(parts, count, part);
+      count++;
+    }
+  }
+  return zxv_join_items(zxv_range(parts, 0, count), zx("/"));
+}

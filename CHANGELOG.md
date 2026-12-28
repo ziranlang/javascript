@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Reuse private property descriptors while installing built-in methods.
+- Deferred module namespaces expose live exports and evaluate on first string lookup or key enumeration. Built-in methods reuse private property descriptors.
 - Import date-fns, Day.js and Luxon for calendar arithmetic, intervals, durations, parsing, formatting and time zone queries.
 - The global Temporal property is writable, configurable and non-enumerable. Temporal.Now preserves the system time zone name. Temporal preserves named time zone aliases, compares equivalent zones and rounds calendar differences across daylight saving transitions and rejects ambiguous times without a T prefix. Dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.

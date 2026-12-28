@@ -254,6 +254,14 @@ The behavioral reference is [ECMAScript Proxy object internal methods](https://t
 reviewed 2026-12-21. Focused differentials live in the SDK at
 `tests/zx-image/js_proxy_cases.mjs`.
 
+The same adapter exposes `deferredNamespace(evaluate, pairs)` for the compiler.
+It implements the [deferred namespace operations](https://tc39.es/proposal-defer-import-eval/)
+with the existing ZX delegating objects and descriptor helpers. `pairs` alternates
+sorted export names with functions that read the live bindings. String lookups
+other than `then` and key enumeration call the module evaluator. Symbols,
+prototype queries and direct writes leave the module unevaluated. The namespace
+has a null prototype and rejects writes, even to writable export descriptors.
+
 `math.c` implements the `Math.sumPrecise` iterable adapter in portable C99.
 `createSumPrecise(iteratorKey)` returns a callable bound to the importing realm's
 `Symbol.iterator`. The adapter owns input validation, iterator method caching,

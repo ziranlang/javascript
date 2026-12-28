@@ -156,7 +156,11 @@ one of a fixed length; browsers refuse the first.
 UTC, fixed offsets and named IANA zones. A program that uses `Temporal` or `toTemporalInstant` links it
 by itself. Its arithmetic was the runner's own (BSD-3-Clause). `temporal_span.h` holds
 exact nanosecond totals as days and a rest, `temporal_iso.h` the text forms and options,
-`temporal_duration.h` durations. `temporal_zone.h` resolves gaps, folds and offset changes using the time module and host TZif files. Unknown zones raise a RangeError.
+`temporal_duration.h` durations. `temporal_zone.h` resolves gaps, folds and offset changes using the time module's TZif reader. Unknown zones raise a RangeError.
+`generate-zone-ids.py` derives spelling, transition file and comparison identity
+from the public-domain IANA database. Its input digests pin the table to 2026f.
+Web builds package the zone files alongside the time provider. Calendar rounding
+counts whole local days before balancing the elapsed clock remainder.
 
 `ziran/javascript/json` provides `installJSON` and `getJSON` for explicit
 compatibility linking. Its parser reuses `ziran/json/reader.h`, including optional

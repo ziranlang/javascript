@@ -8,32 +8,51 @@ static void invalid_zone(void) {
   temporal_range("invalid time zone data");
 }
 
+#include "temporal_zone_ids.h"
+
+static int temporal_fold(int c) {
+  return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c;
+}
+
+/* Look up the identifier itself. Its spelling, TZif file and identity for
+ * ZonedDateTime.equals can all differ. */
+static int temporal_zone_index(const char *id) {
+  int low = 0, high = sizeof temporal_zone_ids / sizeof temporal_zone_ids[0];
+  while (low < high) {
+    int mid = low + (high - low) / 2;
+    const char *name = temporal_zone_ids[mid].name;
+    size_t i = 0;
+    while (id[i] && temporal_fold(id[i]) == temporal_fold(name[i])) {
+      i++;
+    }
+    int order = temporal_fold(id[i]) - temporal_fold(name[i]);
+    if (order == 0) {
+      return mid;
+    }
+    if (order < 0) {
+      high = mid;
+    } else {
+      low = mid + 1;
+    }
+  }
+  return -1;
+}
+
 static Value temporal_zone_data(const char *id) {
-  Value key = zx(id);
+  int index = temporal_zone_index(id);
+  if (index < 0) {
+    temporal_range("unknown time zone");
+  }
+  Value key = zx(temporal_zone_ids[index].name);
   Value zone = zxv_get(temporal_zones, key);
   if (!absent(zone) && zxv_value_type(zone) == ZXV_OBJECT &&
       zx_equal(zx_get(zone, "key"), key)) {
     return zone;
   }
-  Value bytes = zxv_call1(zxv_native("time.zoneFile"), key);
+  const char *file = temporal_zone_ids[temporal_zone_ids[index].file].name;
+  Value bytes = zxv_call1(zxv_native("time.zoneFile"), zx(file));
   if (!zxv_is_string(bytes)) {
-    Value canonical = zxv_locale(DATA_ZONE, zx_list(key));
-    if (!absent(canonical)) {
-      char buffer[128];
-      const char *name = temporal_ascii(canonical, buffer, sizeof buffer);
-      for (size_t i = 0; buffer[i]; i++) {
-        if (buffer[i] >= 'A' && buffer[i] <= 'Z') {
-          buffer[i] += 'a' - 'A';
-        }
-      }
-      bytes = zxv_call1(zxv_native("time.zoneFile"), canonical);
-      if (iso_identifier(id, name)) {
-        key = canonical;
-      }
-    }
-    if (!zxv_is_string(bytes)) {
-      temporal_range("unknown time zone");
-    }
+    temporal_range("missing time zone data");
   }
   zone = zx_props("key", key);
   load_tzif(zone, bytes);
@@ -45,6 +64,15 @@ static double iso_seconds(IsoTime t) {
   return iso_day(t.date) * 86400.0 + (double)(t.time / NS_SECOND);
 }
 
+/* Temporal.Now can supply a zone key before the first transition lookup. */
+static int temporal_primary_zone(IsoTime t) {
+  char buffer[128];
+  const char *id =
+      t.utc ? "UTC" : temporal_ascii(zx_get(t.zone, "key"), buffer, sizeof buffer);
+  int index = temporal_zone_index(id);
+  return index < 0 ? -1 : temporal_zone_ids[index].primary;
+}
+
 static int iso_same_zone(IsoTime a, IsoTime b) {
   if (a.region || b.region) {
     if (a.region && b.region && zx_equal(a.zone, b.zone)) {
@@ -53,11 +81,8 @@ static int iso_same_zone(IsoTime a, IsoTime b) {
     if (!(a.region || a.utc) || !(b.region || b.utc)) {
       return 0;
     }
-    Value left =
-        zxv_locale(DATA_ZONE, zx_list(a.utc ? zx("UTC") : zx_get(a.zone, "key")));
-    Value right =
-        zxv_locale(DATA_ZONE, zx_list(b.utc ? zx("UTC") : zx_get(b.zone, "key")));
-    return !absent(left) && zx_equal(left, right);
+    int left = temporal_primary_zone(a);
+    return left >= 0 && left == temporal_primary_zone(b);
   }
   return a.utc == b.utc && a.offset == b.offset;
 }

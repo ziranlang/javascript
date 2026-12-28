@@ -129,3 +129,49 @@ for (const ambiguous of ["12-14", "2021-12", "0229", "202112[UTC]"]) {
 if (Temporal.PlainTime.from("2021-13").hour !== 20) {
   throw new Error("Unambiguous time with offset");
 }
+
+// Count whole local days before splitting them into larger calendar units.
+for (const [stamp, amount, largestUnit, smallestUnit, expected] of [
+  ["1999-10-29T00:00[America/Vancouver]", "P1YT24H", "year", "nanosecond", "P1YT24H"],
+  ["1999-10-29T00:00[America/Vancouver]", "P1YT25H", "year", "nanosecond", "P1Y1D"],
+  ["1999-04-02T00:00[America/Vancouver]", "P1YT23H", "year", "nanosecond", "P1Y1D"],
+  ["2001-10-30T00:00[America/Vancouver]", "-P1YT24H", "year", "nanosecond", "-P1YT24H"],
+  ["2000-09-29T00:00[America/Vancouver]", "P1MT24H", "month", "nanosecond", "P1MT24H"],
+  [
+    "2000-11-30T00:00[America/Vancouver]",
+    "-P1MT24H",
+    "month",
+    "nanosecond",
+    "-P1MT24H"
+  ],
+  ["2000-10-22T00:00[America/Vancouver]", "P1WT24H", "week", "nanosecond", "P1WT24H"],
+  ["2000-11-06T00:00[America/Vancouver]", "-P1WT24H", "week", "nanosecond", "-P1WT24H"],
+  ["2000-01-31T00:00[America/Vancouver]", "P1M", "month", "day", "P29D"],
+  ["2000-02-29T00:00[America/Vancouver]", "P1Y", "year", "day", "P11M30D"],
+  ["2000-04-02T00:00[America/Vancouver]", "PT22H30M", "month", "hour", "P1D"],
+  ["2000-10-29T00:00[America/Vancouver]", "PT24H30M", "year", "hour", "P1D"],
+  [
+    "2024-04-07T00:00[Australia/Lord_Howe]",
+    "PT24H15M",
+    "month",
+    "nanosecond",
+    "PT24H15M"
+  ],
+  ["2024-10-06T00:00[Australia/Lord_Howe]", "PT23H30M", "year", "nanosecond", "P1D"],
+  [
+    "2024-04-08T00:00[Australia/Lord_Howe]",
+    "-PT24H15M",
+    "week",
+    "nanosecond",
+    "-PT24H15M"
+  ],
+  ["2024-10-07T00:00[Australia/Lord_Howe]", "-PT23H30M", "week", "nanosecond", "-P1D"]
+]) {
+  const relativeTo = Temporal.ZonedDateTime.from(stamp);
+  const duration = Temporal.Duration.from(amount);
+  const options = { largestUnit, smallestUnit, roundingMode: "halfExpand" };
+  const end = relativeTo.add(duration);
+  check(duration.round({ ...options, relativeTo }), expected);
+  check(relativeTo.until(end, options), expected);
+  check(relativeTo.since(end, options).negated(), expected);
+}

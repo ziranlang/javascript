@@ -9,7 +9,7 @@ function rejects(ErrorType, operation) {
     }
     throw error;
   }
-  throw new Error("RegExp.compile accepted an incompatible receiver");
+  throw new Error("RegExp accepted an incompatible receiver");
 }
 
 export function main() {
@@ -28,4 +28,20 @@ export function main() {
     throw new Error("failed to preserve the original RegExp owner");
   }
   rejects(other.TypeError, () => remote.call(local));
+
+  /(x)/.exec("xyz");
+  remote.call(foreign, "(ab)");
+  foreign.exec("zab");
+  if (RegExp.$1 !== "x" || other.RegExp.$1 !== "ab") {
+    throw new Error("RegExp match state crossed realms");
+  }
+  const getter = Object.getOwnPropertyDescriptor(other.RegExp, "$1").get;
+  rejects(other.TypeError, () => getter.call(RegExp));
+  rejects(TypeError, () => Reflect.set(RegExp, "input", "", other.RegExp));
+  child.exec("child");
+  rejects(TypeError, () => RegExp.lastMatch);
+  /ok/.exec("ok");
+  if (RegExp.lastMatch !== "ok") {
+    throw new Error("match state did not recover");
+  }
 }

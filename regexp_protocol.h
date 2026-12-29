@@ -45,15 +45,15 @@ static Value rx_apply(Value exec, Value pattern, Value input) {
   if (zxv_same(state, zx_undefined())) {
     type_error("RegExp method called on an object without exec");
   }
-  return run_builtin(pattern, state, input);
+  return run_builtin(match_realm, pattern, state, input);
 }
 
 /* The state of PATTERN, whose exec is EXEC, when nothing can watch its matches one by
  * one: only when the FLAGS that the program sees are those of the pattern. */
 static Value rx_plain_with(Value pattern, Value exec, Value flags) {
   Value state = own_exec(pattern, exec);
-  if (zxv_same(state, zx_undefined())) {
-    return state;
+  if (track_matches || zxv_same(state, zx_undefined())) {
+    return zx_undefined();
   }
   int mode = shape(state);
   return rx_has_flag(flags, 'g') == !!(mode & RX_GLOBAL) &&
@@ -66,8 +66,9 @@ static Value rx_plain_with(Value pattern, Value exec, Value flags) {
  * change it in between, and can see the read. */
 static Value rx_run(Value pattern, Value exec, Value input) {
   Value state = own_exec(pattern, exec);
-  return zxv_same(state, zx_undefined()) ? rx_apply(exec, pattern, input)
-                                         : run_builtin(pattern, state, input);
+  return zxv_same(state, zx_undefined())
+             ? rx_apply(exec, pattern, input)
+             : run_builtin(match_realm, pattern, state, input);
 }
 
 static int rx_same_index(Value a, Value b) {
@@ -217,7 +218,7 @@ static Value rx_split(Value pattern, Value input, Value limit) {
     return result;
   }
   Value exec = rx_exec(splitter), state = own_exec(splitter, exec);
-  int plain = !zxv_same(state, zx_undefined());
+  int plain = !track_matches && !zxv_same(state, zx_undefined());
   if (plain) {
     /* Trying each position in turn finds what one search finds. */
     state = rx_state_with(state, shape(state) & MODE_BITS & ~RX_STICKY);
@@ -292,8 +293,8 @@ static Value rx_next_row(Value state, Value pattern, Value exec, Value input) {
   }
   double at = zx_number(zx_get(state, NEXT_ROW));
   Value own = zx_truth(zx_get(state, EACH)) ? own_exec(pattern, exec) : none;
-  if (zxv_same(own, none) || !(shape(own) & RX_GLOBAL) || !own_groups(own) ||
-      shape(own) & RX_INDICES) {
+  if (track_matches || zxv_same(own, none) || !(shape(own) & RX_GLOBAL) ||
+      !own_groups(own) || shape(own) & RX_INDICES) {
     zx_set(state, ROWS, zx_null());
     if (at) {
       /* exec was replaced on the way: go on behind the last match. */

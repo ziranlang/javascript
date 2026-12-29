@@ -31,7 +31,7 @@ enum {
  * undefined or [groups, parents, names, engine groups]: GROUPS maps the program's group
  * numbers to the engine's, PARENTS gives each its enclosing repetition, and NAMES holds
  * [name, group] pairs. */
-enum { PATTERN, SHAPE, SOURCE, EXTRAS, COMPILE_OWNER };
+enum { PATTERN, SHAPE, SOURCE, EXTRAS, COMPILE_OWNER, MATCH_REALM };
 
 enum { GROUPS, PARENTS, NAMES, ENGINE_GROUPS };
 
@@ -40,7 +40,10 @@ static Value state_key, class_name, last_index_key, last_index, field;
 static Value regexp_prototype;
 /* Set by the optional parts. */
 static Value builtin_exec, regexp_constructor, species_key, make_state, set_prototype;
-static int reads_flags;
+static int reads_flags, track_matches;
+static Value match_realm;
+
+enum { RX_CTOR, RX_ERROR, RX_INPUT, RX_SUBJECT, RX_STATE, RX_OFFSETS };
 
 #define none() zx_undefined()
 
@@ -62,14 +65,15 @@ static Value regexp_state(Value value) {
 /* Legacy RegExp methods are enabled only for the intrinsic new target.
  * Keep the creating realm on the instance even if its prototype changes.
  * A cached translation can supply any number of instances in any realm. */
-static Value owned_state(Value state, Value owner) {
+static Value owned_state(Value state, Value owner, Value intrinsic) {
   return zx_list(zx_get(state, PATTERN), zx_get(state, SHAPE), zx_get(state, SOURCE),
-                 zx_get(state, EXTRAS), owner);
+                 zx_get(state, EXTRAS), owner, intrinsic);
 }
 
-static Value regexp_instance(Value state, Value prototype, Value owner) {
+static Value regexp_instance(Value state, Value prototype, Value owner,
+                             Value intrinsic) {
   if (function(make_state)) {
-    state = owned_state(state, owner);
+    state = owned_state(state, owner, intrinsic);
   }
   Value object = zxv_state_new(zx_undefined(), state_key, class_name, state, prototype);
   zxv_define_property(object, last_index_key, last_index);
@@ -77,7 +81,7 @@ static Value regexp_instance(Value state, Value prototype, Value owner) {
 }
 
 static Value regexp_with(Value state, Value prototype) {
-  return regexp_instance(state, prototype, regexp_prototype);
+  return regexp_instance(state, prototype, regexp_prototype, regexp_prototype);
 }
 
 /* The compiler makes the state of a literal; each evaluation is a new object. */
@@ -245,11 +249,27 @@ static Value complete_texts(Value found, Value input) {
   return complete(found, index, input, zx_undefined());
 }
 
-static Value run_builtin(Value pattern, Value state, Value input) {
-  int texts = own_groups(state) && !(shape(state) & RX_INDICES);
+static Value run_builtin(Value realm, Value pattern, Value state, Value input) {
+  int texts = !track_matches && own_groups(state) && !(shape(state) & RX_INDICES);
   Value found = find_next(pattern, state, input, texts ? MATCH_TEXTS : 0);
   if (zxv_same(found, zx_null())) {
     return found;
+  }
+  /* Publish the private offsets only after lastIndex has been written.
+   * A caller can freely edit its returned array without changing the statics. */
+  if (track_matches && zxv_same(zx_get(state, MATCH_REALM), zx_get(realm, 0))) {
+    Value last_match = zx_get(realm, 1);
+    if (!zxv_same(zx_get(state, COMPILE_OWNER), none())) {
+      zx_set(last_match, RX_INPUT, input);
+      zx_set(last_match, RX_SUBJECT, input);
+      zx_set(last_match, RX_STATE, state);
+      zx_set(last_match, RX_OFFSETS, found);
+    } else {
+      zx_set(last_match, RX_INPUT, none());
+      zx_set(last_match, RX_SUBJECT, none());
+      zx_set(last_match, RX_STATE, none());
+      zx_set(last_match, RX_OFFSETS, zx_null());
+    }
   }
   return texts ? complete_texts(found, input) : match_result(state, found, input);
 }
@@ -305,17 +325,15 @@ static Value subject(Value args) {
   return to_text(zx_get(args, 1));
 }
 
-static Value regexp_exec(Value unused, Value args) {
-  (void)unused;
+static Value regexp_exec(Value realm, Value args) {
   Value pattern = receiver(args), state = regexp_state(pattern);
   if (zxv_same(state, zx_undefined())) {
     type_error("RegExp.prototype.exec called on an object that is not a RegExp");
   }
-  return run_builtin(pattern, state, subject(args));
+  return run_builtin(realm, pattern, state, subject(args));
 }
 
-static Value regexp_test(Value unused, Value args) {
-  (void)unused;
+static Value regexp_test(Value realm, Value args) {
   Value pattern = zx_get(args, 0), input = zx_get(args, 1);
   Value state = zxv_state_get(pattern, state_key);
   if (zxv_value_type(input) != ZXV_STRING) {
@@ -330,6 +348,9 @@ static Value regexp_test(Value unused, Value args) {
     if (!known) {
       type_error("RegExp method called on an object without exec");
     }
+  }
+  if (track_matches) {
+    return zx_bool(!zxv_same(run_builtin(realm, pattern, state, input), zx_null()));
   }
   int mode = shape(state);
   if (mode & (RX_GLOBAL | RX_STICKY)) {
@@ -519,7 +540,7 @@ static Value create(Value input, Value flags, Value target, int called,
                     ? rx_state_with(original, mode)
                     : state_for(source, mode);
   Value owner = zxv_same(target, constructor) ? intrinsic : absent;
-  return regexp_instance(state, prototype, owner);
+  return regexp_instance(state, prototype, owner, intrinsic);
 }
 
 /* A method borrowed across realms still throws its own TypeError. */
@@ -549,7 +570,7 @@ static Value regexp_compile(Value realm, Value args) {
     int mode = zxv_same(flags, none()) ? 0 : parse_flags(to_text(flags));
     state = state_for(source, mode);
   }
-  zxv_state_set(pattern, state_key, class_name, owned_state(state, owner));
+  zxv_state_set(pattern, state_key, class_name, owned_state(state, owner, owner));
   rx_put(pattern, "lastIndex", zx(0));
   return pattern;
 }
@@ -764,6 +785,7 @@ static void installRegExp(void) {
   /* A static value starts as a number. */
   builtin_exec = regexp_constructor = none();
   regexp_prototype = zx_object();
+  match_realm = zx_list(regexp_prototype, none());
   register_parent("RegExp", regexp_prototype);
 }
 
@@ -776,14 +798,15 @@ static void installText(void) {
 
 static void installExec(void) {
   if (first_time(HAS_EXEC)) {
-    builtin_exec = zxv_bind_receiver(regexp_exec, none(), zx("exec"), zx(1));
+    builtin_exec = zxv_bind_receiver(regexp_exec, match_realm, zx("exec"), zx(1));
     define_value(zx("exec"), builtin_exec);
   }
 }
 
 static void installTest(void) {
   if (first_time(HAS_TEST)) {
-    define_value(zx("test"), zxv_bind_receiver(regexp_test, none(), zx("test"), zx(1)));
+    define_value(zx("test"),
+                 zxv_bind_receiver(regexp_test, match_realm, zx("test"), zx(1)));
   }
 }
 
@@ -881,6 +904,69 @@ static void installTranslator(void) {
   }
 }
 
+/* The receiver must be the intrinsic constructor that owns this particular
+ * accessor. Each realm has its own private match and TypeError prototype. */
+static Value legacy_receiver(Value store, Value args) {
+  if (!zxv_same(zx_get(args, 0), zx_get(store, RX_CTOR))) {
+    compile_error(zx_get(store, RX_ERROR), "Invalid RegExp static property receiver");
+  }
+  return store;
+}
+
+static Value legacy_input(Value store, Value args) {
+  legacy_receiver(store, args);
+  zx_set(store, RX_INPUT, to_text(zx_get(args, 1)));
+  return none();
+}
+
+enum { LEGACY_INPUT = -4, LEGACY_LEFT, LEGACY_RIGHT, LEGACY_PAREN };
+
+static Value legacy_get(Value context, Value args) {
+  Value store = legacy_receiver(zx_get(context, 0), args);
+  int group = (int)zx_number(zx_get(context, 1));
+  Value offsets = zx_get(store, RX_OFFSETS);
+  if (group == LEGACY_INPUT && !zxv_same(zx_get(store, RX_INPUT), none())) {
+    return zx_get(store, RX_INPUT);
+  }
+  if (zxv_same(offsets, zx_null())) {
+    compile_error(zx_get(store, RX_ERROR), "Invalidated RegExp match state");
+  }
+  if (zxv_same(offsets, none())) {
+    return zx("");
+  }
+  Value subject = zx_get(store, RX_SUBJECT), state = zx_get(store, RX_STATE);
+  if (group == LEGACY_LEFT) {
+    return zxv_units(subject, 0, zx_number(zx_get(offsets, 0)));
+  }
+  if (group == LEGACY_RIGHT) {
+    double end = zx_number(zx_get(offsets, 1));
+    return zxv_units(subject, end, zx_length(subject) - end);
+  }
+  int count = shape(state) / COUNT_BIT;
+  if (group == LEGACY_PAREN) {
+    group = count ? count : -1;
+  }
+  if (group < 0 || group > count) {
+    return zx("");
+  }
+  Value text = group_text(state, offsets, 0, subject, group);
+  return zxv_same(text, none()) ? zx("") : text;
+}
+
+static void legacy_property(Value record, Value name, int group) {
+  Value last_match = zx_get(match_realm, 1);
+  Value context = zx_list(last_match, zx(group));
+  Value getter = zxv_bind_receiver(legacy_get, context, zx_join("get ", name), zx(0));
+  if (group == LEGACY_INPUT) {
+    Value setter =
+        zxv_bind_receiver(legacy_input, last_match, zx_join("set ", name), zx(1));
+    zxv_define_property(record, name,
+                        zx_props("get", getter, "set", setter, "configurable", 1));
+  } else {
+    define_getter(record, name, getter);
+  }
+}
+
 static void installConstructor(void) {
   if (!first_time(HAS_CONSTRUCTOR)) {
     return;
@@ -900,6 +986,23 @@ static void installConstructor(void) {
   Value realm = zx_list(none(), regexp_prototype);
   regexp_constructor = constructor_new(record, realm, regexp_call, regexp_construct);
   zx_set(realm, 0, regexp_constructor);
+  Value last_match = zx_list(regexp_constructor, zx_get(ENGINE_TYPE_ERROR, "prototype"),
+                             zx(""), none(), none(), none());
+  zx_set(match_realm, 1, last_match);
+  track_matches = 1;
+  legacy_property(record, zx("input"), LEGACY_INPUT);
+  legacy_property(record, zx("$_"), LEGACY_INPUT);
+  legacy_property(record, zx("lastMatch"), 0);
+  legacy_property(record, zx("$&"), 0);
+  legacy_property(record, zx("lastParen"), LEGACY_PAREN);
+  legacy_property(record, zx("$+"), LEGACY_PAREN);
+  legacy_property(record, zx("leftContext"), LEGACY_LEFT);
+  legacy_property(record, zx("$`"), LEGACY_LEFT);
+  legacy_property(record, zx("rightContext"), LEGACY_RIGHT);
+  legacy_property(record, zx("$'"), LEGACY_RIGHT);
+  for (int i = 1; i <= 9; i++) {
+    legacy_property(record, zx_join("$", zxv_char('0' + i)), i);
+  }
   define_value(zx("constructor"), regexp_constructor);
 }
 

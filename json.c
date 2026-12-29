@@ -522,13 +522,15 @@ static int write_simple(Writer *w, Value value) {
 
 static void open_container(Writer *w, Frame *frame, Frame *outer, Value value,
                            int depth) {
-  if (depth >= DEPTH) {
-    zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
-  }
+  /* A reference to an ancestor is a cycle, not a new container. Check it
+   * before charging a level, including when all 512 levels are occupied. */
   for (Frame *open = outer; open; open = open->outer) {
     if (zxv_same(open->value, value)) {
       type_error("cyclic JSON value");
     }
+  }
+  if (depth >= DEPTH) {
+    zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
   }
   frame->outer = outer;
   frame->value = value;

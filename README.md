@@ -183,6 +183,15 @@ operate on strings or internally created arrays, ready for the strict C value
 API. BigInt text conversion and the remaining value/property operations still
 use the pending compatibility boundaries.
 
+`JSON.stringify` allows 512 simultaneously open arrays and objects. An empty
+array or object still opens a container. A scalar inside the 512th container
+is valid. After `toJSON` and replacer processing, an ancestor reference throws
+`TypeError`, while opening a new 513th container throws `RangeError`. This
+limit is local to the adapter. `JSON.parse` uses the reader's separate limit
+of 512 pending nonempty containers, so a final empty container can be read
+at a depth where it cannot be written. See `tests/json-depth.js` and its
+Node comparison in `tests/json-depth.mjs`.
+
 Reuse review: the existing BSD-3-Clause Ziran JSON reader and text rope already
 preserve UTF-16 and bounded nesting. The local runtime's JSON adapter supplies
 behavioral provenance. The prior jsmn/yyjson review in `ziran/json/RESEARCH.md`

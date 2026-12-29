@@ -174,6 +174,10 @@ years 1300 to 1600 come from ICU, and other years are those of the civil Islamic
 `Intl.DateTimeFormat` accepts Temporal values and shows the fields that they have. Its
 Chinese and Dangi dates come from the computer's ICU, which can differ by a day.
 
+`locale_id.h` checks the structure of locale identifiers, because ICU also reads tags that
+ECMA-402 refuses. ICU keeps old language and region codes, such as `cmn` and `SU`, that
+other engines replace.
+
 Constructors and annotated strings use ISO coordinates. A program that uses `Temporal` or `toTemporalInstant` links it
 by itself. Its arithmetic was the runner's own (BSD-3-Clause). `temporal_span.h` holds
 exact nanosecond totals as days and a rest, `temporal_iso.h` the text forms and options,

@@ -44,7 +44,7 @@ static const char *const class_names[] = {
 
 /* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, intl_object, prototypes, iterator_key;
-static Value temporal_key;
+static Value temporal_key, locale_key;
 
 static Value argument(Value call, int i) {
   return i < zx_length(call) ? zx_get(call, i) : zx_undefined();
@@ -52,12 +52,14 @@ static Value argument(Value call, int i) {
 
 /* An instance's state is [kind, formatter, ...]. */
 static Value instance(int kind, Value format) {
-  return zxv_invoke(state_set, zx_undefined(), state_key, zx(class_names[kind]),
+  Value key = kind == I_LOCALE ? locale_key : state_key;
+  return zxv_invoke(state_set, zx_undefined(), key, zx("Object"),
                     zx_list(kind, format, zx_undefined()), zx_get(prototypes, kind));
 }
 
 static Value state_of(Value self, int kind, const char *method) {
-  Value state = object(self) ? zxv_call2(state_get, self, state_key) : zx_undefined();
+  Value key = kind == I_LOCALE ? locale_key : state_key;
+  Value state = object(self) ? zxv_call2(state_get, self, key) : zx_undefined();
   if (absent(state) || (int)zx_number(zx_get(state, 0)) != kind) {
     Value name = zxv_concat(zxv_concat(zx("Method "), zx(class_names[kind])),
                             zxv_concat(zx(".prototype."), zx(method)));
@@ -112,14 +114,14 @@ static Value text_parts(Value formatted, int measured, int range, const char *un
     int field = (int)zx_number(zx_get(runs, i + 1));
     int side = (int)zx_number(zx_get(runs, i + 2));
     Value part = zx_object();
-    zx_set(part, "type",
-           measured && field == FIELD_PERCENT ? "unit" : field_names[field]);
-    zx_set(part, "value", zxv_units(text, start, end - start));
+    put(part, "type",
+        zx(measured && field == FIELD_PERCENT ? "unit" : field_names[field]));
+    put(part, "value", zxv_units(text, start, end - start));
     if (range) {
-      zx_set(part, "source", sides[side]);
+      put(part, "source", zx(sides[side]));
     }
     if (unit && field) {
-      zx_set(part, "unit", unit);
+      put(part, "unit", zx(unit));
     }
     zxv_append(parts, part);
     start = end;
@@ -132,7 +134,9 @@ static Value copied(Value record) {
   int count = zx_length(names);
   for (int i = 0; i < count; i++) {
     Value name = zx_get(names, i);
-    zxv_set(out, name, zxv_get(record, name));
+    define_builtin_property(out, name,
+                            zx_props("value", zxv_get(record, name), "writable", 1,
+                                     "enumerable", 1, "configurable", 1));
   }
   return out;
 }
@@ -160,20 +164,20 @@ static Value names_format(Value locales, Value options) {
   if (!object(options)) {
     type_error("Incorrect options information provided");
   }
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Value style = choice_option(options, owner, "style", "long short narrow", "long");
   Value type = required_type(options, I_NAMES, types);
   Value fallback = choice_option(options, owner, "fallback", "code none", "code");
   Resolved locale = resolve_locale(requested);
   Value record = zx_object();
-  zx_set(record, "locale", locale.report);
-  zx_set(record, "style", style);
-  zx_set(record, "type", type);
-  zx_set(record, "fallback", fallback);
+  put(record, "locale", locale.report);
+  put(record, "style", style);
+  put(record, "type", type);
+  put(record, "fallback", fallback);
   Value dialect =
       choice_option(options, owner, "languageDisplay", "dialect standard", "dialect");
   if (named(type, "language")) {
-    zx_set(record, "languageDisplay", dialect);
+    put(record, "languageDisplay", dialect);
   }
   return zx_list(data_tag(&locale), record, word_index(type, types),
                  word_index(style, "long short narrow"), named(dialect, "standard"),
@@ -185,7 +189,7 @@ static Value list_format(Value locales, Value options) {
   static const char *const types = "conjunction disjunction unit";
   Value requested = canonical_locales(locales);
   object_options(options);
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Value type = choice_option(options, owner, "type", types, "conjunction");
   Value style = choice_option(options, owner, "style", "long short narrow", "long");
   Resolved locale = resolve_locale(requested);
@@ -198,7 +202,7 @@ static Value relative_format(Value locales, Value options) {
   static const char *const owner = "Intl.RelativeTimeFormat";
   Value requested = canonical_locales(locales);
   options = coerced_options(options);
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Resolved locale = resolve_locale(requested);
   Value digits = resolve_key(&locale, "nu", digits_option(options), NULL);
   Value style = choice_option(options, owner, "style", "long short narrow", "long");
@@ -227,7 +231,7 @@ static Value duration_format(Value locales, Value options) {
   const char *owner = class_names[I_DURATION];
   Value requested = canonical_locales(locales);
   object_options(options);
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Resolved locale = resolve_locale(requested);
   Value digits = resolve_key(&locale, "nu", digits_option(options), NULL);
   Value tag = data_tag(&locale);
@@ -264,14 +268,14 @@ static Value duration_format(Value locales, Value options) {
     if (numeric && (i == 5 || i == 6)) {
       width = zx("2-digit");
     }
-    zx_set(record, unit, width);
-    zx_set(record, key, display);
+    put(record, unit, width);
+    put(record, key, display);
     numeric = duration_numeric(width);
   }
   Value precision = option_of(options, "fractionalDigits");
   if (!absent(precision)) {
-    zx_set(record, "fractionalDigits",
-           number_in(precision, "fractionalDigits", 0, 9, 0));
+    put(record, "fractionalDigits",
+        zx(number_in(precision, "fractionalDigits", 0, 9, 0)));
   }
   return zx_list(tag, record, digital ? 1 : word_index(style, "long short narrow"));
 }
@@ -317,8 +321,9 @@ static Value duration_number(Value tag, Value style, int unit, Value amount,
              named(style, "long")     ? "full-name"
              : named(style, "narrow") ? "narrow"
                                       : "short");
-  } else if (named(style, "2-digit")) {
-    strcat(skeleton, "integer-width/*00");
+  } else {
+    strcat(skeleton, "group-off");
+    strcat(skeleton, named(style, "2-digit") ? " integer-width/*00" : "");
   }
   if (fractional) {
     int digits = absent(precision) ? 9 : (int)zx_number(precision);
@@ -339,9 +344,17 @@ static Value duration_text(Value context, Value call) {
       state_of(argument(call, 0), I_DURATION, parts ? "formatToParts" : "format"), 1);
   Value input = argument(call, 1), record = zx_get(format, 1), tag = zx_get(format, 0);
   char iso[TEXT_LIMIT];
-  TemporalDuration d = zxv_is_string(input)
-                           ? duration_parse(temporal_ascii(input, iso, sizeof iso))
-                           : duration_fields_from(input, (TemporalDuration){0});
+  TemporalDuration d = {0};
+  Value state =
+      object(input) ? zxv_call2(state_get, input, temporal_key) : zx_undefined();
+  if (!absent(state) && zx_number(zx_get(state, 0)) == T_DURATION) {
+    for (int i = 0; i < 10; i++) {
+      d.fields[i] = zx_number(zx_get(state, i + 1));
+    }
+  } else {
+    d = zxv_is_string(input) ? duration_parse(temporal_ascii(input, iso, sizeof iso))
+                             : duration_fields_from(input, d);
+  }
   int negative = duration_sign(&d) < 0;
   Value styles[10];
   int show[10], last = 9;
@@ -390,7 +403,7 @@ static Value duration_text(Value context, Value call) {
       Value unit_parts = text_parts(result, 0, 0, NULL);
       for (int j = 0; j < zx_length(unit_parts); j++) {
         Value part = zx_get(unit_parts, j);
-        zx_set(part, "unit", duration_unit[i]);
+        put(part, "unit", zx(duration_unit[i]));
         zxv_append(group, part);
       }
     }
@@ -427,15 +440,26 @@ static Value plural_format(Value locales, Value options) {
   char skeleton[SKELETON] = "";
   Value requested = canonical_locales(locales);
   options = coerced_options(options);
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Value type = choice_option(options, owner, "type", "cardinal ordinal", "cardinal");
-  Digits d = digit_options(options, owner, 0, 3, 0);
+  Value notation = choice_option(options, owner, "notation",
+                                 "standard scientific engineering compact", "standard");
+  Value length = choice_option(options, owner, "compactDisplay", "short long", "short");
+  int compact = named(notation, "compact");
+  Digits d = digit_options(options, owner, 0, compact ? 0 : 3, compact);
   Resolved locale = resolve_service_locale(requested, PLURAL_LOCALES);
   Value tag = data_tag(&locale), record = zx_object();
   int ordinal = named(type, "ordinal");
   digit_skeleton(&d, skeleton);
-  zx_set(record, "locale", locale.report);
-  zx_set(record, "type", type);
+  if (compact) {
+    strcat(skeleton, named(length, "long") ? " compact-long" : " compact-short");
+  } else if (!named(notation, "standard")) {
+    strcat(skeleton, named(notation, "scientific") ? " scientific" : " engineering");
+  }
+  put(record, "locale", locale.report);
+  put(record, "type", type);
+  put(record, "notation", notation);
+  put(record, "compactDisplay", compact ? length : zx_undefined());
   put_digit_limits(record, &d);
   /* In the order the forms are listed by the standard. */
   Value forms = zxv_locale(DATA_PLURAL_FORMS, zx_list(tag, ordinal)),
@@ -446,7 +470,7 @@ static Value plural_format(Value locales, Value options) {
       zxv_append(sorted, zx(order[i]));
     }
   }
-  zx_set(record, "pluralCategories", sorted);
+  put(record, "pluralCategories", sorted);
   put_rounding(record, &d);
   return zx_list(tag, record, ordinal, skeleton);
 }
@@ -455,13 +479,35 @@ static Value segment_format(Value locales, Value options) {
   static const char *const kinds = "grapheme word sentence";
   Value requested = canonical_locales(locales);
   object_options(options);
-  choice_option(options, "Intl.Segmenter", "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, "Intl.Segmenter", "localeMatcher", "lookup");
   Resolved locale = resolve_locale(requested);
   Value kind =
       choice_option(options, "Intl.Segmenter", "granularity", kinds, "grapheme");
   return zx_list(data_tag(&locale),
                  zx_props("locale", locale.report, "granularity", kind),
                  word_index(kind, kinds));
+}
+
+/* The variants of a tag, or undefined. */
+static Value tag_variants(Value tag) {
+  char id[ID_LIMIT];
+  const char *variants, *rest;
+  if (!locale_id(id_text(tag, id), 0, &variants, &rest) || variants == rest) {
+    return zx_undefined();
+  }
+  int length = (int)(rest - variants) - (*rest != 0);
+  return zxv_string_from_utf8(variants, length);
+}
+
+static Value with_variants(Value tag, Value given) {
+  char id[ID_LIMIT];
+  const char *variants, *rest;
+  if (!locale_id(id_text(tag, id), 0, &variants, &rest)) {
+    return tag;
+  }
+  int before = (int)(variants - id) - (*variants != 0);
+  Value result = zx_join(zxv_units(tag, 0, before), "-", given);
+  return *rest ? zx_join(result, "-", zx(rest)) : result;
 }
 
 /* Intl.Locale keeps its tag. */
@@ -475,17 +521,30 @@ static Value locale_format(Value tag, Value options) {
   if (absent(options)) {
     return tag;
   }
-  static const char *const parts[] = {"language", "script", "region"};
-  Value given[3], keys = zx_array(), type;
-  for (int i = 0; i < 3; i++) {
+  static const char *const parts[] = {"language", "script", "region", "variants"};
+  static const char *const before[] = {"", "und-", "und-", "und-"};
+  Value given[4], keys = zx_array(), type;
+  for (int i = 0; i < 4; i++) {
     given[i] = option_of(options, parts[i]);
-    if (!absent(given[i])) {
-      given[i] = string_of(given[i]);
-      if (!zx_length(given[i])) {
-        locale_error();
-      }
+    if (absent(given[i])) {
+      continue;
+    }
+    /* The option holds its own part and no other: as an identifier it has variants
+     * or not, and "root" is no language. */
+    char id[ID_LIMIT];
+    const char *variants, *rest;
+    given[i] = string_of(given[i]);
+    int dash = zxv_find(given[i], zx("-"), 0) >= 0;
+    Value text = zxv_concat(zx(before[i]), given[i]);
+    int valid =
+        zx_length(given[i]) && locale_id(id_text(text, id), 1, &variants, &rest);
+    int size = zx_length(given[i]);
+    if (!valid || (i < 3 ? dash || *variants : variants != id + 4) ||
+        (i == 1 && size != 4) || (i == 2 && size == 4)) {
+      locale_error();
     }
   }
+  tag = absent(given[3]) ? tag : with_variants(tag, given[3]);
 #define KEY(key, value)                                                                \
   type = (value);                                                                      \
   if (!absent(type)) {                                                                 \
@@ -565,15 +624,14 @@ static Value resolved_options(Value context, Value call) {
   Value record = copied(zx_get(format, 1));
   if (kind == I_PLURAL) {
     Value forms = zx_get(record, "pluralCategories");
-    zx_set(record, "pluralCategories", zxv_range(forms, 0, zx_length(forms)));
+    put(record, "pluralCategories", zxv_range(forms, 0, zx_length(forms)));
   }
   return record;
 }
 
 static Value supported_locales(Value service, Value call) {
   Value list = canonical_locales(argument(call, 1)), out = zx_array();
-  choice_option(coerced_options(argument(call, 2)), "Intl", "localeMatcher",
-                "lookup best fit", NULL);
+  matcher_option(coerced_options(argument(call, 2)), "Intl", "localeMatcher", "lookup");
   int count = zx_length(list);
   for (int i = 0; i < count; i++) {
     if (!absent(zxv_locale(DATA_AVAILABLE, zx_list(zx_get(list, i), service)))) {
@@ -835,12 +893,16 @@ static Value name_code(int type, Value code) {
                : zx_undefined();
   }
   if (type == 2) {
-    int whole = zx_length(code) && absent(zxv_locale(DATA_PART, zx_list(code, "x"))) &&
-                zxv_find(code, zx("-u-"), 0) < 0;
+    char id[ID_LIMIT];
+    const char *variants, *rest;
+    int whole = locale_id(id_text(code, id), 1, &variants, &rest);
     return whole ? zxv_locale(DATA_TAG, zx_list(code)) : zx_undefined();
   }
   if (type == 3) {
-    return zx_length(code) ? zx_method(code, "toLowerCase") : zx_undefined();
+    char id[ID_LIMIT];
+    const char *rest = id_values(id_text(code, id), 3);
+    return rest && !*rest && rest[-1] != '-' ? zx_method(code, "toLowerCase")
+                                             : zx_undefined();
   }
   return valid_currency(code) ? zx_method(code, "toUpperCase") : zx_undefined();
 }
@@ -895,7 +957,7 @@ static Value segment_at(Value segments, double index, double *end) {
   Value part = zx_props("segment", zxv_units(text, start, *end - start), "index", start,
                         "input", text);
   if (zx_number(zx_get(format, 2)) == 1) {
-    zx_set(part, "isWordLike", zxv_boolean(zx_truth(zx_get(bounds, 2))));
+    put(part, "isWordLike", zxv_boolean(zx_truth(zx_get(bounds, 2))));
   }
   return part;
 }
@@ -966,12 +1028,16 @@ static const struct {
                      {"numberingSystem", "nu", 0},
                      {"numeric", "kn", 0},
                      {"region", NULL, PART_REGION},
-                     {"script", NULL, PART_SCRIPT}};
+                     {"script", NULL, PART_SCRIPT},
+                     {"variants", NULL, PART_VARIANTS}};
 
 static Value locale_field(Value context, Value call) {
   int at = (int)zx_number(context);
   Value tag = locale_tag(argument(call, 0), locale_fields[at].name);
   const char *key = locale_fields[at].key;
+  if (locale_fields[at].part == PART_VARIANTS) {
+    return tag_variants(tag);
+  }
   Value value = key ? locale_keyword(tag, key)
                     : zxv_locale(DATA_PART, zx_list(tag, locale_fields[at].part));
   if (key && !strcmp(key, "kn")) {
@@ -998,7 +1064,31 @@ static Value supported_values(Value unused, Value call) {
   if (kind < 0) {
     range_error(zxv_concat(zx("Invalid key : "), key));
   }
-  return zxv_locale(DATA_VALUES, zx_list(kind));
+  Value values = zxv_locale(DATA_VALUES, zx_list(kind));
+  if (kind != 0 && kind != 3) {
+    return values;
+  }
+  Value out = zx_array();
+  if (kind == 3) {
+    /* The locale data lists the zones of regions only. */
+    for (int hours = -14; hours <= 12; hours++) {
+      char name[12];
+      snprintf(name, sizeof name, "Etc/GMT%+d", hours);
+      if (hours && zxv_index(values, zx(name), 0) < 0) {
+        zxv_append(out, zx(name));
+      }
+    }
+    if (zxv_index(values, zx("UTC"), 0) < 0) {
+      zxv_append(out, zx("UTC"));
+    }
+  }
+  for (int i = 0; i < zx_length(values); i++) {
+    Value value = zx_get(values, i);
+    if (kind || zx_equal(calendar_type(value), value)) {
+      zxv_append(out, value);
+    }
+  }
+  return kind ? zx_method(out, "sort") : out;
 }
 
 /* Installation. */
@@ -1113,6 +1203,7 @@ static void installIntl(void) {
   Value iterator = WELL_KNOWN("iterator"), tagKey = WELL_KNOWN("toStringTag");
   iterator_key = iterator;
   state_key = zx_object();
+  locale_key = zx_call(zx_import("./temporal-state.c", "localeKey"));
   temporal_key = zx_call(zx_import("./temporal-state.c", "stateKey"));
   state_set = ENGINE_STATE_SET;
   state_get = ENGINE_STATE_GET;

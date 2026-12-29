@@ -86,22 +86,22 @@ static Digits digit_options(Value options, const char *owner, int minimum, int m
 }
 
 static void put_digit_limits(Value record, const Digits *d) {
-  zx_set(record, "minimumIntegerDigits", d->integer);
+  put(record, "minimumIntegerDigits", zx(d->integer));
   if (d->fraction) {
-    zx_set(record, "minimumFractionDigits", d->minimum);
-    zx_set(record, "maximumFractionDigits", d->maximum);
+    put(record, "minimumFractionDigits", zx(d->minimum));
+    put(record, "maximumFractionDigits", zx(d->maximum));
   }
   if (d->significant) {
-    zx_set(record, "minimumSignificantDigits", d->significant_minimum);
-    zx_set(record, "maximumSignificantDigits", d->significant_maximum);
+    put(record, "minimumSignificantDigits", zx(d->significant_minimum));
+    put(record, "maximumSignificantDigits", zx(d->significant_maximum));
   }
 }
 
 static void put_rounding(Value record, const Digits *d) {
-  zx_set(record, "roundingIncrement", d->increment);
-  zx_set(record, "roundingMode", d->mode);
-  zx_set(record, "roundingPriority", d->priority);
-  zx_set(record, "trailingZeroDisplay", d->zeros);
+  put(record, "roundingIncrement", zx(d->increment));
+  put(record, "roundingMode", zx(d->mode));
+  put(record, "roundingPriority", zx(d->priority));
+  put(record, "trailingZeroDisplay", zx(d->zeros));
 }
 
 /* Skeletons are short words, up to 21 + 100 digit marks and one unit name. */
@@ -206,15 +206,15 @@ static Value number_format(Value locales, Value options) {
   char out[SKELETON] = "";
   Resolved locale = resolve_locale(canonical_locales(locales));
   options = coerced_options(options);
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Value digits = resolve_key(&locale, "nu", digits_option(options), NULL);
   Value record = zx_object();
   Value tag = data_tag(&locale);
-  zx_set(record, "locale", locale.report);
+  put(record, "locale", locale.report);
   if (absent(digits)) {
     digits = zx_get(zxv_locale(DATA_DEFAULTS, zx_list(tag)), 1);
   }
-  zx_set(record, "numberingSystem", digits);
+  put(record, "numberingSystem", digits);
 
   Value style = choice_option(options, owner, "style", "decimal percent currency unit",
                               "decimal");
@@ -307,23 +307,23 @@ static Value number_format(Value locales, Value options) {
   strcat(out, signs[accounting][word_index(shown, sign_words)]);
   digit_skeleton(&d, out);
 
-  zx_set(record, "style", style);
+  put(record, "style", style);
   if (money) {
-    zx_set(record, "currency", code);
-    zx_set(record, "currencyDisplay", display);
-    zx_set(record, "currencySign", sign);
+    put(record, "currency", code);
+    put(record, "currencyDisplay", display);
+    put(record, "currencySign", sign);
   }
   if (measured) {
-    zx_set(record, "unit", unit);
-    zx_set(record, "unitDisplay", width);
+    put(record, "unit", zx(unit));
+    put(record, "unitDisplay", width);
   }
   put_digit_limits(record, &d);
-  zx_set(record, "useGrouping", grouping);
-  zx_set(record, "notation", notation);
+  put(record, "useGrouping", grouping);
+  put(record, "notation", notation);
   if (compact) {
-    zx_set(record, "compactDisplay", length);
+    put(record, "compactDisplay", length);
   }
-  zx_set(record, "signDisplay", shown);
+  put(record, "signDisplay", shown);
   put_rounding(record, &d);
   return zx_list(tag, record, out, measured);
 }

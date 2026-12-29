@@ -1,3 +1,5 @@
+#include "locale_id.h"
+
 /* Reading locale tags and option records as ECMA-402 does, over the engine's
  * locale data. Include common.h, number.h and engine.h first. */
 enum {
@@ -26,7 +28,7 @@ enum {
   DATA_NORMALIZE
 };
 
-enum { PART_BASE, PART_LANGUAGE, PART_SCRIPT, PART_REGION };
+enum { PART_BASE, PART_LANGUAGE, PART_SCRIPT, PART_REGION, PART_VARIANTS };
 
 static int absent(Value value) {
   return zxv_value_type(value) == ZXV_UNDEFINED;
@@ -98,6 +100,21 @@ static Value choice_option(Value options, const char *owner, const char *key,
   return value;
 }
 
+/* Reads localeMatcher or formatMatcher: WORD or "best fit". Both find the same. */
+static void matcher_option(Value options, const char *owner, const char *key,
+                           const char *word) {
+  Value value = option_of(options, key);
+  if (absent(value)) {
+    return;
+  }
+  value = string_of(value);
+  if (!named(value, word) && !named(value, "best fit")) {
+    Value message = join3("Value ", value, " out of range for ");
+    range_error(zxv_concat(
+        join3("", zxv_concat(message, zx(owner)), " options property "), zx(key)));
+  }
+}
+
 /* A number from LOW to HIGH, or FALLBACK when it is undefined. */
 static double number_in(Value value, const char *key, double low, double high,
                         double fallback) {
@@ -111,12 +128,22 @@ static double number_in(Value value, const char *key, double low, double high,
   return floor(number);
 }
 
+/* Defines a property, so a program's own setters on Object.prototype do not run. */
+static void put(Value record, const char *key, Value value) {
+  if (!absent(value)) {
+    define_builtin_property(
+        record, zx(key),
+        zx_props("value", value, "writable", 1, "enumerable", 1, "configurable", 1));
+  }
+}
+
 /* The options argument of the constructors that take any object. */
 static Value coerced_options(Value options) {
   if (zxv_same(options, zx_null())) {
     type_error("Cannot convert undefined or null to object");
   }
-  return object(options) ? options : zx_undefined();
+  return absent(options) || object(options) ? options
+                                            : zxv_call1(ENGINE_OBJECT, options);
 }
 
 static Value object_options(Value options) {
@@ -189,8 +216,18 @@ static Value canonical_tag(Value value) {
   if (!zxv_is_string(value) && !object(value)) {
     type_error("Incorrect locale information provided");
   }
-  Value text = string_of(value), tag = zxv_locale(DATA_TAG, zx_list(text));
-  if (absent(tag) || !zx_length(text)) {
+  Value own = zx_undefined();
+  if (object(value)) {
+    Value key = zx_call(zx_import("./temporal-state.c", "localeKey"));
+    own = zxv_call2(ENGINE_STATE_GET, value, key);
+  }
+  Value text = absent(own) ? string_of(value) : zx_get(own, 1);
+  char id[ID_LIMIT];
+  const char *variants, *rest;
+  Value tag = locale_id(id_text(text, id), 0, &variants, &rest)
+                  ? zxv_locale(DATA_TAG, zx_list(text))
+                  : zx_undefined();
+  if (absent(tag)) {
     locale_error();
   }
   if (zxv_find(tag, zx("-u-"), 0) < 0) {
@@ -208,19 +245,19 @@ static Value canonical_locales(Value locales) {
   if (zxv_same(locales, zx_null())) {
     type_error("Cannot convert undefined or null to object");
   }
-  int single = zxv_is_string(locales) ||
-               (object(locales) && zxv_value_type(locales) != ZXV_ARRAY &&
-                absent(zx_get(locales, "length")));
+  int single = zxv_is_string(locales);
   if (!single && !object(locales)) {
-    return list;
+    locales = zxv_call1(ENGINE_OBJECT, locales);
+  } else if (!single) {
+    Value key = zx_call(zx_import("./temporal-state.c", "localeKey"));
+    single = !absent(zxv_call2(ENGINE_STATE_GET, locales, key));
   }
   double count = single ? 1 : to_length(zx_get(locales, "length"));
   for (double i = 0; i < count; i++) {
-    Value item = single ? locales : zx_get(locales, i);
-    if (!single && absent(item) &&
-        !zx_truth(zxv_call2(engine_has, locales, zx_text(zx(i))))) {
+    if (!single && !zx_truth(zxv_call2(engine_has, locales, zx_text(zx(i))))) {
       continue;
     }
+    Value item = single ? locales : zx_get(locales, i);
     Value tag = canonical_tag(item);
     if (zxv_index(list, tag, 0) < 0) {
       zxv_append(list, tag);
@@ -264,6 +301,37 @@ static Value with_keys(Value tag, Value keys) {
                          : tag;
 }
 
+/* Calendars by their present names. The Islamic calendars that follow sightings have no
+ * data, so they are the civil one. */
+static Value calendar_type(Value type) {
+  static const char *const names[][2] = {{"gregorian", "gregory"},
+                                         {"ethiopic-amete-alem", "ethioaa"},
+                                         {"islamicc", "islamic-civil"},
+                                         {"islamic", "islamic-civil"},
+                                         {"islamic-rgsa", "islamic-civil"}};
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+    if (named(type, names[i][0])) {
+      return zx(names[i][1]);
+    }
+  }
+  return type;
+}
+
+/* The type of a calendar ("ca"), collation ("co") or numbering system ("nu"), undefined
+ * when the locale data does not know it. */
+static Value known_type(const char *key, Value type) {
+  int calendar = !strcmp(key, "ca"), collation = !strcmp(key, "co");
+  if (absent(type) || (!calendar && !collation && strcmp(key, "nu"))) {
+    return type;
+  }
+  if (collation && listed(type, "standard search")) {
+    return zx_undefined();
+  }
+  type = calendar ? calendar_type(type) : type;
+  Value types = zxv_locale(DATA_VALUES, zx_list(calendar ? 0 : collation ? 1 : 4));
+  return zxv_index(types, type, 0) < 0 ? zx_undefined() : type;
+}
+
 /* One extension key of the locale. OPTION, when given and different, replaces
  * the requested tag's own type, which then is not reported. */
 static Value resolve_key(Resolved *locale, const char *key, Value option,
@@ -272,6 +340,8 @@ static Value resolve_key(Resolved *locale, const char *key, Value option,
   if (!absent(own) && words && !listed(own, words)) {
     own = zx_undefined();
   }
+  own = known_type(key, own);
+  option = known_type(key, option);
   Value value = absent(option) ? own : option;
   if (!absent(own) && zx_equal(own, value)) {
     locale->report = with_keys(locale->report, zx_list(key, own));
@@ -320,19 +390,8 @@ static Value type_option(Value options, const char *key) {
   return zx_method(value, "toLowerCase");
 }
 
-/* Digits the locale data knows. An unknown system is as if not given. */
 static Value digits_option(Value options) {
-  Value value = type_option(options, "numberingSystem");
-  if (!absent(value) && zxv_index(zxv_locale(DATA_VALUES, zx_list(4)), value, 0) < 0) {
-    return zx_undefined();
-  }
-  return value;
-}
-
-static void put(Value record, const char *key, Value value) {
-  if (!absent(value)) {
-    zx_set(record, key, value);
-  }
+  return type_option(options, "numberingSystem");
 }
 
 /* Formatted text is [text, [end, field, side, ...]]. */

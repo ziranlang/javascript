@@ -6,7 +6,7 @@ static Value collator(Value locales, Value options) {
   Value requested = canonical_locales(locales);
   options = coerced_options(options);
   Value usage = choice_option(options, owner, "usage", "sort search", "sort");
-  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, owner, "localeMatcher", "lookup");
   Resolved locale = resolve_service_locale(requested, COLLATION_LOCALES);
   Value collation = type_option(options, "collation");
   Value numeric = option_of(options, "numeric");
@@ -15,11 +15,6 @@ static Value collator(Value locales, Value options) {
   }
   Value first = choice_option(options, owner, "caseFirst", "upper lower false", NULL);
   collation = resolve_key(&locale, "co", collation, NULL);
-  if (!absent(collation) &&
-      (listed(collation, "standard search") ||
-       zxv_index(zxv_locale(DATA_VALUES, zx_list(1)), collation, 0) < 0)) {
-    collation = zx_undefined();
-  }
   numeric = resolve_key(&locale, "kn", numeric, "true false");
   first = resolve_key(&locale, "kf", first, "upper lower false");
   Value sensitivity =
@@ -41,13 +36,13 @@ static Value collator(Value locales, Value options) {
                         ? named(zxv_locale(DATA_PART, zx_list(locale.base, 1)), "th")
                         : zx_truth(skip);
   Value record = zx_object();
-  zx_set(record, "locale", locale.report);
-  zx_set(record, "usage", usage);
-  zx_set(record, "sensitivity", absent(sensitivity) ? zx("variant") : sensitivity);
-  zx_set(record, "ignorePunctuation", zxv_boolean(punctuation));
-  zx_set(record, "collation", absent(collation) ? zx("default") : collation);
-  zx_set(record, "numeric", zxv_boolean(digits));
-  zx_set(record, "caseFirst", absent(first) ? zx("false") : first);
+  put(record, "locale", locale.report);
+  put(record, "usage", usage);
+  put(record, "sensitivity", absent(sensitivity) ? zx("variant") : sensitivity);
+  put(record, "ignorePunctuation", zxv_boolean(punctuation));
+  put(record, "collation", absent(collation) ? zx("default") : collation);
+  put(record, "numeric", zxv_boolean(digits));
+  put(record, "caseFirst", absent(first) ? zx("false") : first);
   return zx_list(data_tag(&locale), record, strength, digits,
                  absent(first) ? -1 : word_index(first, "false upper lower"),
                  absent(skip) ? -1 : punctuation);

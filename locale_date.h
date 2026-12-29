@@ -1,5 +1,7 @@
 /* Date formatting: the options of Intl.DateTimeFormat as a pattern for the
  * locale data. Include locale_options.h first. */
+#include "zone_names.h"
+
 static const char *const date_owner = "Intl.DateTimeFormat";
 
 /* One field option and the skeleton letters of each of its words. */
@@ -49,7 +51,10 @@ static Value offset_zone(Value name, Value *report) {
   }
   for (int i = 1; i < length; i++) {
     int c = (int)zx_char_code(name, i);
-    if (length == 6 && i == 3 && c == ':') {
+    if (length == 6 && i == 3) {
+      if (c != ':') {
+        return zx_undefined();
+      }
       continue;
     }
     if (c < '0' || c > '9') {
@@ -78,25 +83,33 @@ static Value zone_option(Value options, Value *report) {
       return offset;
     }
   }
-  Value zone = zx_undefined();
-  /* The data also accepts other custom zones, which are not zone names. */
-  if (!given || (zx_length(name) &&
-                 zxv_find(zx_method(name, "toUpperCase"), zx("GMT"), 0) != 0)) {
-    zone = zxv_locale(DATA_ZONE, given ? zx_list(name) : zx_array());
+  if (!given) {
+    name = zxv_locale(DATA_ZONE, zx_array());
+    name = listed(name, "Etc/UTC Etc/GMT GMT Etc/Unknown") ? zx("UTC") : name;
+    *report = name;
+    return name;
   }
-  if (given && absent(zone)) {
-    Value upper = zx_method(name, "toUpperCase");
-    if (listed(upper, "GMT GMT0 GMT+0 GMT-0")) {
-      zone = zx("UTC");
-    }
+  /* The locale data also accepts zones that are no IANA names, and gives some names
+   * for others. */
+  char text[64] = "";
+  int length = zx_length(name);
+  for (int i = 0; i < length && length < (int)sizeof text; i++) {
+    int unit = (int)zx_char_code(name, i);
+    text[i] = (char)(unit < 128 ? unit : '?');
+    text[i + 1] = 0;
+  }
+  int index = temporal_zone_index(text);
+  Value zone = zx_undefined();
+  if (index >= 0) {
+    *report = zx(temporal_zone_ids[index].name);
+    index = temporal_zone_ids[index].primary;
+    zone = !strcmp(temporal_zone_ids[index].name, "UTC")
+               ? zx("UTC")
+               : zxv_locale(DATA_ZONE, zx_list(*report));
   }
   if (absent(zone)) {
     range_error(zxv_concat(zx("Invalid time zone specified: "), name));
   }
-  if (listed(zone, "Etc/UTC Etc/GMT GMT Etc/Unknown")) {
-    zone = zx("UTC");
-  }
-  *report = zone;
   return zone;
 }
 
@@ -134,15 +147,17 @@ static const char cycle_letters[] = "KhHk";
 
 /* The hour letter to use, or 0 for the locale's own. */
 static int hour_cycle(Resolved *locale, Value hour12, Value cycle, int common) {
-  Value own = resolve_key(locale, "hc", cycle, cycle_words);
   if (absent(hour12)) {
+    Value own = resolve_key(locale, "hc", cycle, cycle_words);
     return absent(own) ? 0 : cycle_letters[word_index(own, cycle_words)];
   }
   if (!zx_truth(hour12)) {
     return 'H';
   }
   Value region = zxv_locale(DATA_PART, zx_list(locale->base, PART_REGION));
-  return common == 'K' || common == 'h' ? common : named(region, "JP") ? 'K' : 'h';
+  Value language = zxv_locale(DATA_PART, zx_list(locale->base, PART_LANGUAGE));
+  int japan = absent(region) ? named(language, "ja") : named(region, "JP");
+  return common == 'K' || common == 'h' ? common : japan ? 'K' : 'h';
 }
 
 /* Reports the fields a pattern has, in the order of the table. */
@@ -177,7 +192,7 @@ static void pattern_fields(Value record, Value pattern) {
   for (int i = 0; i < DATE_OPTIONS; i++) {
     int count = counts[i];
     if (i == DATE_ZONE_NAME && fraction) {
-      zx_set(record, "fractionalSecondDigits", fraction);
+      put(record, "fractionalSecondDigits", zx(fraction));
     }
     if (!count) {
       continue;
@@ -193,7 +208,7 @@ static void pattern_fields(Value record, Value pattern) {
     } else {
       word = count == 2 ? "2-digit" : "numeric";
     }
-    zx_set(record, date_options[i].key, word);
+    put(record, date_options[i].key, zx(word));
   }
 }
 
@@ -217,18 +232,12 @@ static Value date_format(Value locales, Value options, int required, int default
   char skeleton[96] = "";
   Value requested = canonical_locales(locales);
   options = coerced_options(options);
-  choice_option(options, date_owner, "localeMatcher", "lookup best fit", NULL);
+  matcher_option(options, date_owner, "localeMatcher", "lookup");
   Resolved locale = resolve_locale(requested);
   Value calendar = type_option(options, "calendar");
   Value digits = digits_option(options);
   Value hour12 = option_of(options, "hour12");
   Value cycle = choice_option(options, date_owner, "hourCycle", cycle_words, NULL);
-  if (!absent(calendar)) {
-    calendar = zx_equal(calendar, "gregorian") ? zx("gregory") : calendar;
-    if (zxv_index(zxv_locale(DATA_VALUES, zx_list(0)), calendar, 0) < 0) {
-      calendar = zx_undefined();
-    }
-  }
   calendar = resolve_key(&locale, "ca", calendar, NULL);
   digits = resolve_key(&locale, "nu", digits, NULL);
   if ((defaults & NEEDS_ZONE) && !absent(option_of(options, "timeZone"))) {
@@ -265,7 +274,7 @@ static Value date_format(Value locales, Value options, int required, int default
     strcat(skeleton, field->marks[word_index(value, field->words)]);
   }
   given |= fraction > 0;
-  choice_option(options, date_owner, "formatMatcher", "basic best fit", NULL);
+  matcher_option(options, date_owner, "formatMatcher", "basic");
   Value date_style = choice_option(options, date_owner, "dateStyle", styles, NULL);
   Value time_style = choice_option(options, date_owner, "timeStyle", styles, NULL);
   int styled = !absent(date_style) || !absent(time_style);
@@ -313,10 +322,10 @@ static Value date_format(Value locales, Value options, int required, int default
 
   Value known = zxv_locale(DATA_DEFAULTS, zx_list(tag));
   Value record = zx_object();
-  zx_set(record, "locale", locale.report);
-  zx_set(record, "calendar", absent(calendar) ? zx_get(known, 2) : calendar);
-  zx_set(record, "numberingSystem", absent(digits) ? zx_get(known, 1) : digits);
-  zx_set(record, "timeZone", zone_name);
+  put(record, "locale", locale.report);
+  put(record, "calendar", absent(calendar) ? zx_get(known, 2) : calendar);
+  put(record, "numberingSystem", absent(digits) ? zx_get(known, 1) : digits);
+  put(record, "timeZone", zone_name);
   char cycle_word[4] = "";
   if (hour_letter(pattern)) {
     snprintf(cycle_word, sizeof cycle_word, "h%s",
@@ -324,8 +333,8 @@ static Value date_format(Value locales, Value options, int required, int default
              : letter == 'h' ? "12"
              : letter == 'H' ? "23"
                              : "24");
-    zx_set(record, "hourCycle", cycle_word);
-    zx_set(record, "hour12", zxv_boolean(narrow));
+    put(record, "hourCycle", zx(cycle_word));
+    put(record, "hour12", zxv_boolean(narrow));
   }
   if (styled) {
     put(record, "dateStyle", date_style);

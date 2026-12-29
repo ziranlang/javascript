@@ -55,6 +55,10 @@ static Value partOperand(Value receiver, Value args, Value method) {
 static Value padOperands(Value receiver, Value args, Value method) {
   receiver = to_text(receiver);
   Value width = to_position(zx_get(args, 0)), fill = zx_get(args, 1);
+  /* ToLength truncates fractions. A short width or NaN skips ToString(fill). */
+  if (!(zx_number(width) >= zx_length(receiver) + 1.0)) {
+    return receiver;
+  }
   if (zxv_value_type(fill) != ZXV_UNDEFINED) {
     fill = to_text(fill);
   }

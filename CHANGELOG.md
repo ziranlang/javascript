@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- String searches reject positions that convert to BigInt and ignore extra arguments.
+- String searches reject positions that convert to BigInt and ignore extra arguments. Padding skips filler conversion when the text is already long enough.
 - Deferred imports resolve computed paths and expose live bindings on demand. Built-in methods reuse private property descriptors.
 - Import date-fns, Day.js and Luxon for calendar arithmetic, intervals, durations, parsing, formatting and time zone queries.
 - The global Temporal property is writable, configurable and non-enumerable. Temporal.Now preserves the system time zone name. Temporal preserves named time zone aliases, compares equivalent zones and rounds calendar differences across daylight saving transitions and rejects ambiguous times without a T prefix. Dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.

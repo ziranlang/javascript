@@ -918,7 +918,8 @@ static Value locale_field(Value context, Value call) {
   Value value = key ? locale_keyword(tag, key)
                     : zxv_locale(DATA_PART, zx_list(tag, locale_fields[at].part));
   if (key && !strcmp(key, "kn")) {
-    return zxv_boolean(!absent(value) && !named(value, "false"));
+    /* locale_keyword maps the canonical true type to a bare key. */
+    return zxv_boolean(named(value, ""));
   }
   return value;
 }

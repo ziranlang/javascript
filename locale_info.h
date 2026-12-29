@@ -116,7 +116,7 @@ static Value locale_info(Value context, Value call) {
   }
   if (method == INFO_TEXT) {
     const char *direction = locale_group(script_groups, locale_script(tag));
-    return zx_props("direction", direction ? zx(direction) : zx_undefined());
+    return direction ? zx_props("direction", zx(direction)) : zx_object();
   }
   Value language = zxv_locale(DATA_PART, zx_list(tag, PART_LANGUAGE));
   if (method == INFO_DIGITS) {

@@ -17,3 +17,8 @@ check(
 check(new Intl.Locale("en-u-fw-yes-x-fw-tue").maximize().firstDayOfWeek === "yes");
 check(new Intl.Locale("en-x-u-fw-tue").firstDayOfWeek === undefined);
 check(new Intl.Locale("en-u-kn").numeric);
+// A second two-letter key ends the bare numeric key.
+check(new Intl.Locale("en-u-kn-no").numeric);
+// An unknown direction is omitted from the record entirely.
+check(!Object.hasOwn(new Intl.Locale("en-Qaaq").getTextInfo(), "direction"));
+check(!Object.hasOwn(new Intl.Locale("ar-Zyyy").getTextInfo(), "direction"));

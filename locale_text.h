@@ -20,7 +20,7 @@ static Value collator(Value locales, Value options) {
        zxv_index(zxv_locale(DATA_VALUES, zx_list(1)), collation, 0) < 0)) {
     collation = zx_undefined();
   }
-  numeric = resolve_key(&locale, "kn", numeric, NULL);
+  numeric = resolve_key(&locale, "kn", numeric, "true false");
   first = resolve_key(&locale, "kf", first, "upper lower false");
   Value sensitivity =
       choice_option(options, owner, "sensitivity", "base accent case variant", NULL);
@@ -32,7 +32,7 @@ static Value collator(Value locales, Value options) {
     locale.report = with_keys(locale.report, locale.keys);
   }
 
-  int digits = !absent(numeric) && !named(numeric, "false");
+  int digits = named(numeric, "true");
   static const int strengths[] = {0, 1, 3, 2};
   int strength = absent(sensitivity)
                      ? 2

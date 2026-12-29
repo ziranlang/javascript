@@ -31,7 +31,7 @@ enum {
  * undefined or [groups, parents, names, engine groups]: GROUPS maps the program's group
  * numbers to the engine's, PARENTS gives each its enclosing repetition, and NAMES holds
  * [name, group] pairs. */
-enum { PATTERN, SHAPE, SOURCE, EXTRAS };
+enum { PATTERN, SHAPE, SOURCE, EXTRAS, COMPILE_OWNER };
 
 enum { GROUPS, PARENTS, NAMES, ENGINE_GROUPS };
 
@@ -59,10 +59,25 @@ static Value regexp_state(Value value) {
 #define rx_get(object, key) zx_get(object, key)
 #define rx_put(object, key, value) zx_set(object, key, value)
 
-static Value regexp_with(Value state, Value prototype) {
+/* Legacy RegExp methods are enabled only for the intrinsic new target.
+ * Keep the creating realm on the instance even if its prototype changes.
+ * A cached translation can supply any number of instances in any realm. */
+static Value owned_state(Value state, Value owner) {
+  return zx_list(zx_get(state, PATTERN), zx_get(state, SHAPE), zx_get(state, SOURCE),
+                 zx_get(state, EXTRAS), owner);
+}
+
+static Value regexp_instance(Value state, Value prototype, Value owner) {
+  if (function(make_state)) {
+    state = owned_state(state, owner);
+  }
   Value object = zxv_state_new(zx_undefined(), state_key, class_name, state, prototype);
   zxv_define_property(object, last_index_key, last_index);
   return object;
+}
+
+static Value regexp_with(Value state, Value prototype) {
+  return regexp_instance(state, prototype, regexp_prototype);
 }
 
 /* The compiler makes the state of a literal; each evaluation is a new object. */
@@ -477,11 +492,12 @@ static int is_regexp(Value value) {
              : zx_truth(match);
 }
 
-static Value create(Value input, Value flags, Value target, int called) {
+static Value create(Value input, Value flags, Value target, int called,
+                    Value constructor, Value intrinsic) {
   int like = is_regexp(input);
   Value absent = zx_undefined();
   if (called && like && zxv_same(flags, absent) &&
-      zxv_same(rx_get(input, "constructor"), regexp_constructor)) {
+      zxv_same(rx_get(input, "constructor"), constructor)) {
     return input;
   }
   Value original = regexp_state(input), source = input;
@@ -491,62 +507,71 @@ static Value create(Value input, Value flags, Value target, int called) {
     source = rx_get(input, "source");
     flags = zxv_same(flags, absent) ? rx_get(input, "flags") : flags;
   }
-  Value prototype = regexp_prototype;
-  if (!zxv_same(target, regexp_constructor)) {
+  Value prototype = intrinsic;
+  if (!zxv_same(target, constructor)) {
     prototype = rx_get(target, "prototype");
-    prototype = target_parent(target, prototype, "RegExp", regexp_prototype);
+    prototype = target_parent(target, prototype, "RegExp", intrinsic);
   }
   source = zxv_same(source, absent) ? zx("") : to_text(source);
   int known = zxv_same(original, absent) ? 0 : shape(original);
   int mode = zxv_same(flags, absent) ? known & MODE_BITS : parse_flags(to_text(flags));
-  if (!zxv_same(original, absent) && ((known ^ mode) & RX_TEXT_FLAGS) == 0) {
-    return regexp_with(rx_state_with(original, mode), prototype);
-  }
-  return regexp_with(state_for(source, mode), prototype);
+  Value state = !zxv_same(original, absent) && ((known ^ mode) & RX_TEXT_FLAGS) == 0
+                    ? rx_state_with(original, mode)
+                    : state_for(source, mode);
+  Value owner = zxv_same(target, constructor) ? intrinsic : absent;
+  return regexp_instance(state, prototype, owner);
+}
+
+/* A method borrowed across realms still throws its own TypeError. */
+static void compile_error(Value prototype, const char *message) {
+  Value error = zxv_type_error(zx(message));
+  zxv_set_prototype(error, prototype);
+  zxv_throw(error);
 }
 
 /* Annex B.2.4.1 uses the pattern's internal slots, never Symbol.match or
  * the public source and flags getters. State is shared by literals and the
  * pattern cache, so replace this receiver's state without editing it. */
-static Value regexp_compile(Value unused, Value args) {
-  (void)unused;
-  Value pattern = receiver(args);
-  if (zxv_same(regexp_state(pattern), none())) {
-    type_error("RegExp.prototype.compile requires a RegExp");
+static Value regexp_compile(Value realm, Value args) {
+  Value owner = zx_get(realm, 0), error = zx_get(realm, 1);
+  Value pattern = zx_get(args, 0), current = regexp_state(pattern);
+  if (zxv_same(current, none()) || !zxv_same(zx_get(current, COMPILE_OWNER), owner)) {
+    compile_error(error, "RegExp.prototype.compile requires a RegExp of this realm");
   }
   Value input = zx_get(args, 1), flags = zx_get(args, 2);
   Value state = regexp_state(input);
   if (!zxv_same(state, none())) {
     if (!zxv_same(flags, none())) {
-      type_error("Cannot supply flags when compiling a RegExp");
+      compile_error(error, "Cannot supply flags when compiling a RegExp");
     }
   } else {
     Value source = zxv_same(input, none()) ? zx("") : to_text(input);
     int mode = zxv_same(flags, none()) ? 0 : parse_flags(to_text(flags));
     state = state_for(source, mode);
   }
-  zxv_state_set(pattern, state_key, class_name, state);
+  zxv_state_set(pattern, state_key, class_name, owned_state(state, owner));
   rx_put(pattern, "lastIndex", zx(0));
   return pattern;
 }
 
 /* `new RegExp(...)` where the compiler knows the constructor. */
 static Value newRegExp(Value args) {
-  return create(zx_get(args, 0), zx_get(args, 1), regexp_constructor, 0);
+  return create(zx_get(args, 0), zx_get(args, 1), regexp_constructor, 0,
+                regexp_constructor, regexp_prototype);
 }
 
 /* [record, receiver, arguments]. */
-static Value regexp_call(Value unused, Value call) {
-  (void)unused;
-  Value args = zx_get(call, 2);
-  return create(zx_get(args, 0), zx_get(args, 1), regexp_constructor, 1);
+static Value regexp_call(Value realm, Value call) {
+  Value args = zx_get(call, 2), constructor = zx_get(realm, 0);
+  return create(zx_get(args, 0), zx_get(args, 1), constructor, 1, constructor,
+                zx_get(realm, 1));
 }
 
 /* [record, arguments, new target]. */
-static Value regexp_construct(Value unused, Value call) {
-  (void)unused;
+static Value regexp_construct(Value realm, Value call) {
   Value args = zx_get(call, 1);
-  return create(zx_get(args, 0), zx_get(args, 1), zx_get(call, 2), 0);
+  return create(zx_get(args, 0), zx_get(args, 1), zx_get(call, 2), 0, zx_get(realm, 0),
+                zx_get(realm, 1));
 }
 
 static Value regexp_escape(Value unused, Value args) {
@@ -849,7 +874,10 @@ static void installTranslator(void) {
   make_state = zxv_callback(new_state);
   if (first_time(HAS_COMPILE)) {
     define_value(zx("compile"),
-                 zxv_bind_receiver(regexp_compile, none(), zx("compile"), zx(2)));
+                 zxv_bind_receiver(
+                     regexp_compile,
+                     zx_list(regexp_prototype, zx_get(ENGINE_TYPE_ERROR, "prototype")),
+                     zx("compile"), zx(2)));
   }
 }
 
@@ -869,7 +897,9 @@ static void installConstructor(void) {
   define_getter(
       record, species_key,
       zxv_bind_receiver(return_receiver, none(), zx("get [Symbol.species]"), zx(0)));
-  regexp_constructor = constructor_new(record, none(), regexp_call, regexp_construct);
+  Value realm = zx_list(none(), regexp_prototype);
+  regexp_constructor = constructor_new(record, realm, regexp_call, regexp_construct);
+  zx_set(realm, 0, regexp_constructor);
   define_value(zx("constructor"), regexp_constructor);
 }
 

@@ -42,6 +42,7 @@
 #define ENGINE_WEAK_MAP zxv_builtin(107)
 #define ENGINE_REFERENCE_ERROR zxv_builtin(121)
 #define ENGINE_SYNTAX_ERROR zxv_builtin(122)
+#define ENGINE_TYPE_ERROR zxv_builtin(123)
 #define ENGINE_AGGREGATE_ERROR zxv_builtin(125)
 #define ENGINE_SUPPRESSED_ERROR zxv_builtin(126)
 

@@ -197,8 +197,21 @@ static void pattern_fields(Value record, Value pattern) {
   }
 }
 
-/* A formatter is [tag, resolved options, pattern, zone, skeleton and tag of a
- * range]. */
+/* The pattern of a dateStyle and timeStyle, or -1 without one. */
+static Value style_pattern(Value tag, int date, int time, int letter) {
+  Value pattern = zxv_locale(DATA_STYLE_PATTERN, zx_list(tag, date, time));
+  int used = hour_letter(pattern), narrow = letter == 'h' || letter == 'K';
+  if (used && (used == 'h' || used == 'K') != narrow) {
+    Value fields =
+        with_hour_letter(zxv_locale(DATA_SKELETON, zx_list(pattern)), letter);
+    pattern = zxv_locale(DATA_PATTERN, zx_list(tag, fields));
+  }
+  return pattern;
+}
+
+/* A formatter is [tag, resolved options, pattern, zone, skeleton, tag of a range
+ * and source]. The source is [requested fields, date style, time style, hour
+ * letter]. */
 static Value date_format(Value locales, Value options, int required, int defaults) {
   static const char *const styles = "full long medium short";
   char skeleton[96] = "";
@@ -267,16 +280,16 @@ static Value date_format(Value locales, Value options, int required, int default
   }
   Value pattern;
   int narrow = letter == 'h' || letter == 'K';
-  if (styled) {
-    pattern =
-        zxv_locale(DATA_STYLE_PATTERN, zx_list(tag, word_index(date_style, styles),
-                                               word_index(time_style, styles)));
-    int used = hour_letter(pattern);
-    if (used && (used == 'h' || used == 'K') != narrow) {
-      Value fields =
-          with_hour_letter(zxv_locale(DATA_SKELETON, zx_list(pattern)), letter);
-      pattern = zxv_locale(DATA_PATTERN, zx_list(tag, fields));
+  int date_index = word_index(date_style, styles);
+  int time_index = word_index(time_style, styles);
+  for (char *mark = skeleton; *mark; mark++) {
+    if (*mark == 'j') {
+      *mark = (char)letter;
     }
+  }
+  Value source = zx_list(skeleton, date_index, time_index, letter);
+  if (styled) {
+    pattern = style_pattern(tag, date_index, time_index, letter);
   } else {
     if (!((required & NEEDS_DATE) && has_date) &&
         !((required & NEEDS_TIME) && has_time)) {
@@ -326,7 +339,8 @@ static Value date_format(Value locales, Value options, int required, int default
     zxv_append(locale.keys, zx(cycle_word));
   }
   return zx_list(tag, record, pattern, zone,
-                 zxv_locale(DATA_SKELETON, zx_list(pattern)), data_tag(&locale));
+                 zxv_locale(DATA_SKELETON, zx_list(pattern)), data_tag(&locale),
+                 source);
 }
 
 /* TimeClip of a Date, a number or anything that converts to one. */

@@ -15,6 +15,9 @@
 #include "locale_text.h"
 #include "locale_date.h"
 #include "temporal_span.h"
+#include "temporal_state.h"
+#include "locale_temporal.h"
+#include "../time/gregorian.h"
 
 enum {
   I_COLLATOR,
@@ -41,6 +44,7 @@ static const char *const class_names[] = {
 
 /* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, intl_object, prototypes, iterator_key;
+static Value temporal_key;
 
 static Value argument(Value call, int i) {
   return i < zx_length(call) ? zx_get(call, i) : zx_undefined();
@@ -588,8 +592,37 @@ static Value bound_number(Value format, Value args) {
   return plain_text(number_formatted(format, argument(args, 0)));
 }
 
+/* The kind of a Temporal value that a date format accepts, or -1. */
+static int formatted_kind(Value value) {
+  Value state =
+      object(value) ? zxv_call2(state_get, value, temporal_key) : zx_undefined();
+  int kind = absent(state) ? -1 : (int)zx_number(zx_get(state, 0));
+  return kind == T_DURATION ? -1 : kind;
+}
+
+/* The milliseconds of a date or Temporal value. Plain values use UTC. */
+static double formatted_time(Value format, Value value, int kind) {
+  if (kind < 0) {
+    return date_time_of(value);
+  }
+  if (kind == T_ZONED) {
+    type_error("a date format takes no Temporal.ZonedDateTime, use toLocaleString");
+  }
+  Value state = zxv_call2(state_get, value, temporal_key);
+  int fields[3];
+  for (int i = 0; i < 3; i++) {
+    fields[i] = (int)zx_number(zx_get(state, i + 1));
+  }
+  temporal_same_calendar(format, kind, (int)zx_number(zx_get(state, 7)));
+  return ziran_days_from_civil(fields[0], fields[1], fields[2]) * 86400000.0 +
+         floor(zx_number(zx_get(state, 4)) / 1000000);
+}
+
 static Value bound_date(Value format, Value args) {
-  return date_text(format, date_time_of(argument(args, 0)));
+  Value value = argument(args, 0);
+  int kind = formatted_kind(value);
+  double time = formatted_time(format, value, kind);
+  return date_text(kind < 0 ? format : temporal_format(format, kind), time);
 }
 
 static Value bound_compare(Value format, Value args) {
@@ -625,7 +658,10 @@ static Value format_to_parts(Value context, Value call) {
   Value format = zx_get(state_of(argument(call, 0), kind, "formatToParts"), 1);
   Value value = argument(call, 1);
   if (kind == I_DATE) {
-    return text_parts(format_date(format, date_time_of(value)), 0, 0, NULL);
+    int plain = formatted_kind(value);
+    double time = formatted_time(format, value, plain);
+    format = plain < 0 ? format : temporal_format(format, plain);
+    return text_parts(format_date(format, time), 0, 0, NULL);
   }
   value = mathematical_value(value);
   Value formatted = format_number(format, value, zx_undefined());
@@ -654,8 +690,29 @@ static Value format_range(Value context, Value call) {
                               : "start or end cannot be undefined");
   }
   if (kind == I_DATE) {
-    double from = date_time_of(start);
-    result = format_dates(format, from, date_time_of(end));
+    int from_kind = formatted_kind(start), to_kind = formatted_kind(end);
+    if (from_kind != to_kind) {
+      if (from_kind < 0) {
+        to_number(start, primitive_key);
+      }
+      if (to_kind < 0) {
+        to_number(end, primitive_key);
+      }
+      type_error("a date range takes two values of one kind");
+    }
+    if (from_kind >= 0) {
+      Value one = zxv_call2(state_get, start, temporal_key);
+      Value other = zxv_call2(state_get, end, temporal_key);
+      if (!zx_equal(zx_get(one, 7), zx_get(other, 7))) {
+        range_error(zx("mismatched calendars"));
+      }
+    }
+    double from = formatted_time(format, start, from_kind);
+    double to = formatted_time(format, end, to_kind);
+    if (from_kind >= 0) {
+      format = temporal_format(format, from_kind);
+    }
+    result = format_dates(format, from, to);
     if (!two_dates(result)) {
       if (!parts) {
         return date_text(format, from);
@@ -1056,6 +1113,7 @@ static void installIntl(void) {
   Value iterator = WELL_KNOWN("iterator"), tagKey = WELL_KNOWN("toStringTag");
   iterator_key = iterator;
   state_key = zx_object();
+  temporal_key = zx_call(zx_import("./temporal-state.c", "stateKey"));
   state_set = ENGINE_STATE_SET;
   state_get = ENGINE_STATE_GET;
   prototypes = zx_array();

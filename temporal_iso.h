@@ -91,14 +91,13 @@ static int iso_identifier(const char *text, const char *lower) {
   return !*text && !*lower;
 }
 
-/* These calendars share ISO months and leap days. Keep the internal date
- * in ISO coordinates, including for constructors and annotated strings. */
-enum { CAL_ISO, CAL_GREGORY, CAL_BUDDHIST, CAL_ROC, CAL_JAPANESE };
-
-static const char *const calendar_names[] = {"iso8601", "gregory", "buddhist", "roc",
-                                             "japanese"};
-
 static int calendar_identifier(const char *text) {
+  if (iso_identifier(text, "islamicc")) {
+    return CAL_ISLAMIC_CIVIL;
+  }
+  if (iso_identifier(text, "ethiopic-amete-alem")) {
+    return CAL_ETHIOAA;
+  }
   for (int i = 0; i < (int)(sizeof calendar_names / sizeof calendar_names[0]); i++) {
     if (iso_identifier(text, calendar_names[i])) {
       return i;
@@ -127,15 +126,19 @@ static int iso_day(IsoDate date) {
   return (int)ziran_days_from_civil(date.year, date.month, date.day);
 }
 
-static IsoDate iso_date(int64_t days) {
-  if (days < -100000001 || days > 100000000) {
-    temporal_range("Temporal date outside the ISO range");
-  }
+static IsoDate iso_from_day(int64_t days) {
   double year;
   IsoDate date;
   ziran_civil_from_days((double)days, &year, &date.month, &date.day);
   date.year = (int)year;
   return date;
+}
+
+static IsoDate iso_date(int64_t days) {
+  if (days < -100000001 || days > 100000000) {
+    temporal_range("Temporal date outside the ISO range");
+  }
+  return iso_from_day(days);
 }
 
 static void iso_validate(IsoDate date) {
@@ -154,6 +157,8 @@ static void iso_validate_month(IsoDate date) {
     temporal_range("invalid ISO year and month");
   }
 }
+
+#include "temporal_calendar.h"
 
 static void iso_shift(IsoTime *t, int64_t delta) {
   int64_t time = t->time + delta;
@@ -384,6 +389,7 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
   }
   int month_day = kind == T_MONTH_DAY && (!strncmp(p, "--", 2) || leading == 2 ||
                                           (leading == 4 && p[4] != '-'));
+  int partial = month_day;
   if (month_day) {
     if (!strncmp(p, "--", 2)) {
       p += 2;
@@ -410,6 +416,8 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
         temporal_range("invalid ISO date separator");
       }
       t.date.day = date_digits(&p, 2);
+    } else {
+      partial = 1;
     }
   }
   if (kind == T_MONTH_DAY) {
@@ -496,7 +504,7 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
       }
       if (!calendar && kind != T_INSTANT && kind != T_TIME && kind != T_ZONE_ID) {
         t.calendar = calendar_identifier(part + 5);
-        if (t.calendar < 0 || (month_day && t.calendar != CAL_ISO)) {
+        if (t.calendar < 0 || (partial && t.calendar != CAL_ISO)) {
           temporal_range("unsupported calendar");
         }
       }
@@ -519,6 +527,8 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
     Value mode = temporal_zone_options(options, &choice);
     if (exact_utc) {
       iso_project(&t);
+    } else if (t.region && !has_time) {
+      iso_midnight(&t);
     } else if (t.region) {
       iso_wall(&t, choice, has_offset, offset_ns, mode, !offset_seconds);
     } else if (has_offset) {
@@ -535,10 +545,10 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
     if (t.calendar) {
       iso_validate(t.date);
     }
-    t.date.year = 1972;
+    t.date = calendar_month_day(t.calendar, t.date);
   }
   if (kind == T_YEAR_MONTH) {
-    t.date.day = 1;
+    t.date = calendar_first(t.calendar, t.date);
   }
   if (kind == T_TIME) {
     t.date = (IsoDate){1972, 1, 1};

@@ -184,18 +184,6 @@ static Value duration_string(const TemporalDuration *d, int digits, int64_t step
   return zx(text);
 }
 
-static IsoDate iso_add_months(IsoDate start, int64_t months) {
-  int64_t index = start.year * 12 + start.month - 1 + months;
-  int64_t year = index / 12 - (index % 12 < 0);
-  if (year < -271821 || year > 275760) {
-    temporal_range("duration outside the date range");
-  }
-  int month = (int)(index - year * 12 + 1), last = iso_days((int)year, month);
-  IsoDate date = {(int)year, month, start.day < last ? start.day : last};
-  iso_validate(date);
-  return date;
-}
-
 typedef struct {
   IsoTime start;
   int present, zoned;
@@ -238,8 +226,8 @@ static Span duration_relative_ns(const TemporalDuration *d, DurationRelative rel
   if (!relative.zoned && sign && unit >= 0 && iso_day(start.date) == -100000001) {
     temporal_range("relative date-time outside the Temporal range");
   }
-  end.date =
-      iso_add_months(start.date, (int64_t)d->fields[0] * 12 + (int64_t)d->fields[1]);
+  end.date = calendar_add(start.calendar, start.date, (int64_t)d->fields[0],
+                          (int64_t)d->fields[1], 0);
   if (relative.zoned && start.region && (unit < 0 || unit >= 3)) {
     int64_t calendar_days = (int64_t)d->fields[2] * 7 + (int64_t)d->fields[3];
     end.date = iso_date(iso_day(end.date) + calendar_days);
@@ -263,8 +251,8 @@ static Span duration_relative_ns(const TemporalDuration *d, DurationRelative rel
     iso_shift(&end, rem);
     if (relative.zoned) {
       iso_utc(end);
-      /* Nonzero spans use adjacent local times to measure fractional days. */
-      if (sign && unit >= 0 && unit <= 3) {
+      /* Adjacent local times measure fractional days. */
+      if (unit >= 0 && unit <= 3) {
         IsoTime boundary = start;
         boundary.date = iso_date(iso_day(start.date) + whole + (sign < 0 ? -1 : 1));
         iso_utc(boundary);
@@ -322,54 +310,4 @@ static int duration_whole_days(IsoTime start, IsoTime end, int sign, int64_t *re
     *rest = iso_elapsed(duration_day_anchor(start, days), end);
   }
   return days;
-}
-
-static Value duration_total(const TemporalDuration *d, Value options) {
-  DurationRelative relative =
-      duration_relative(zxv_is_string(options) ? zx_undefined() : options);
-  int unit = temporal_required_unit(options, "unit");
-  Span nanos = duration_relative_ns(d, relative, unit);
-  if (unit == 3 && relative.zoned && relative.start.region) {
-    IsoTime start = relative.start, end = start;
-    end.date = iso_date(iso_day(start.date) + nanos.days);
-    iso_shift(&end, nanos.ns - start.offset * NS_SECOND);
-    iso_project(&end);
-    int direction = span_sign(nanos) < 0 ? -1 : 1;
-    int64_t rest;
-    int days = duration_whole_days(start, end, direction, &rest);
-    IsoTime anchor = duration_day_anchor(start, days);
-    IsoTime next = duration_day_anchor(start, days + direction);
-    int64_t length = direction * iso_elapsed(anchor, next);
-    if (length <= 0) {
-      temporal_range("invalid calendar day length");
-    }
-    SpanCount count = {0, (uint64_t)abs(days)};
-    return zxv_number(direction * span_ratio(count, direction * rest, length) + 0.0);
-  }
-  if (unit >= 2) {
-    SpanQuotient parts = span_divide(nanos, temporal_sizes[unit]);
-    return zxv_number(
-        parts.sign * span_ratio(parts.quotient, parts.remainder, temporal_sizes[unit]) +
-        0.0);
-  }
-  IsoDate start = relative.start.date;
-  int sign = duration_sign(d);
-  if (!sign) {
-    return zxv_number(0);
-  }
-  IsoDate destination = iso_date(iso_day(start) + nanos.days);
-  int step = unit == 0 ? 12 : 1;
-  int whole =
-      ((destination.year - start.year) * 12 + destination.month - start.month) / step;
-  int anchor = iso_day(iso_add_months(start, whole * step)) - iso_day(start);
-  if (sign * span_sign(span_add(nanos, span_of(-(int64_t)anchor, 0))) < 0) {
-    whole -= sign;
-    anchor = iso_day(iso_add_months(start, whole * step)) - iso_day(start);
-  }
-  int next = iso_day(iso_add_months(start, (whole + sign) * step)) - iso_day(start);
-  Span rest = span_magnitude(span_add(nanos, span_of(-(int64_t)anchor, 0)));
-  SpanCount count = {0, (uint64_t)abs(whole)};
-  return zxv_number(sign * span_ratio(count, (uint64_t)(rest.days * NS_DAY + rest.ns),
-                                      (uint64_t)abs(next - anchor) * NS_DAY) +
-                    0.0);
 }

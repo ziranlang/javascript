@@ -158,10 +158,22 @@ one of a fixed length; browsers refuse the first.
 
 ## Temporal
 
-`ziran/javascript/temporal` implements Temporal with ISO 8601, Gregorian,
-Buddhist, Republic of China and Japanese calendars, UTC, fixed offsets and named
-IANA zones. These calendars share the month and leap-day rules in `time/gregorian.h`.
-The adapter converts year fields and eras using the [TC39 calendar tables](https://tc39.es/proposal-intl-era-monthcode/).
+`ziran/javascript/temporal` implements Temporal with the calendars of the
+[TC39 calendar tables](https://tc39.es/proposal-intl-era-monthcode/), UTC, fixed
+offsets and named IANA zones. The ISO 8601, Gregorian, Buddhist, Republic of China and
+Japanese calendars share the month and leap-day rules in `time/gregorian.h`.
+`calendars.h` counts the days of the others: Coptic, Ethiopic, Indian, Persian, Hebrew,
+Islamic, Chinese and Dangi. `temporal_calendar.h` adds and compares dates with their
+leap months.
+
+Chinese months from 1901 to 2100 are those of the Hong Kong Observatory's
+[conversion tables](https://www.hko.gov.hk/en/gts/time/conversion.htm). Dangi months from
+1912 come from the new moons and solar terms in Korean time and equal the table of ICU4X;
+earlier ones follow the Chinese calendar. Other years use mean lunar months. Umm al-Qura
+years 1300 to 1600 come from ICU, and other years are those of the civil Islamic calendar.
+`Intl.DateTimeFormat` accepts Temporal values and shows the fields that they have. Its
+Chinese and Dangi dates come from the computer's ICU, which can differ by a day.
+
 Constructors and annotated strings use ISO coordinates. A program that uses `Temporal` or `toTemporalInstant` links it
 by itself. Its arithmetic was the runner's own (BSD-3-Clause). `temporal_span.h` holds
 exact nanosecond totals as days and a rest, `temporal_iso.h` the text forms and options,

@@ -10,20 +10,9 @@
 #include "engine.h"
 #include "constructor.h"
 
-/* Temporal over calendars with ISO months, UTC, IANA zones and fixed offsets.
+/* Temporal over the CLDR calendars, UTC, IANA zones and fixed offsets.
  * Every object keeps its fields as hidden state that only this module can read. */
-enum {
-  T_DATE,
-  T_TIME,
-  T_DATETIME,
-  T_MONTH_DAY,
-  T_YEAR_MONTH,
-  T_INSTANT,
-  T_ZONED,
-  T_DURATION,
-  T_ZONE_ID,
-  T_RELATIVE
-};
+#include "temporal_state.h"
 
 static const char *const temporal_names[] = {
     "Temporal.PlainDate",     "Temporal.PlainTime",      "Temporal.PlainDateTime",
@@ -39,6 +28,7 @@ static Value temporal_object, temporal_global, prototypes;
 
 #include "locale_options.h"
 #include "locale_date.h"
+#include "locale_temporal.h"
 
 static int integer(Value value) {
   return (int)zx_number(value);
@@ -146,9 +136,8 @@ static int temporal_calendar(Value calendar, int allow_date) {
   }
   char text[512];
   const char *s = temporal_ascii(calendar, text, sizeof text);
-  int id = calendar_identifier(s);
-  if (id >= 0) {
-    return id;
+  if (calendar_identifier(s) >= 0) {
+    return calendar_identifier(s);
   }
   if (!allow_date) {
     temporal_range("unsupported calendar");
@@ -164,7 +153,22 @@ static int temporal_calendar(Value calendar, int allow_date) {
   } else if (digits >= 8 || (digits == 4 && s[4] == '-') || *s == '+' || *s == '-') {
     kind = T_DATE;
   }
-  return iso_parse(s, kind, zx_undefined()).calendar;
+  if (n && (s[n - 1] == 'Z' || s[n - 1] == 'z')) {
+    kind = T_INSTANT;
+  }
+  int id = iso_parse(s, kind, zx_undefined()).calendar;
+  /* Times and instants ignore the calendar, but it still names one here. */
+  const char *annotation = strstr(s, "u-ca=");
+  if (annotation && (kind == T_TIME || kind == T_INSTANT)) {
+    char name[64];
+    snprintf(name, sizeof name, "%.*s", (int)strcspn(annotation + 5, "]"),
+             annotation + 5);
+    id = calendar_identifier(name);
+    if (id < 0) {
+      temporal_range("unsupported calendar");
+    }
+  }
+  return id;
 }
 
 static int temporal_reject(Value options) {
@@ -230,6 +234,21 @@ static const struct {
 
 static const char *calendar_era(int calendar, IsoDate date, int *era_year) {
   int year = date.year - calendar_epoch(calendar);
+  if (calendar_own_months(calendar)) {
+    *era_year = year;
+    if (calendar == CAL_ETHIOPIC && year < 1) {
+      *era_year = year + 5500;
+      return "aa";
+    }
+    if (calendar >= CAL_ISLAMIC_CIVIL && calendar <= CAL_ISLAMIC_UMALQURA) {
+      *era_year = year > 0 ? year : 1 - year;
+      return year > 0 ? "ah" : "bh";
+    }
+    return calendar == CAL_ETHIOAA   ? "aa"
+           : calendar == CAL_INDIAN  ? "shaka"
+           : calendar == CAL_PERSIAN ? "ap"
+                                     : "am";
+  }
   if (calendar == CAL_BUDDHIST) {
     *era_year = year;
     return "be";
@@ -251,7 +270,19 @@ static const char *calendar_era(int calendar, IsoDate date, int *era_year) {
 }
 
 static double arithmetic_year(int calendar, Value era, double year) {
-  if (calendar == CAL_BUDDHIST) {
+  if (calendar_own_months(calendar)) {
+    int era_year;
+    if (named(era, calendar_era(calendar, (IsoDate){1, 1, 1}, &era_year))) {
+      return year;
+    }
+    if (calendar == CAL_ETHIOPIC && named(era, "aa")) {
+      return year - 5500;
+    }
+    if (named(era, "bh") && calendar >= CAL_ISLAMIC_CIVIL &&
+        calendar <= CAL_ISLAMIC_UMALQURA) {
+      return 1 - year;
+    }
+  } else if (calendar == CAL_BUDDHIST) {
     if (named(era, "be")) {
       return year;
     }
@@ -294,6 +325,62 @@ static Value calendar_iso_year(int calendar, Value era, Value era_year, Value ye
   return absent(year) ? year : zxv_number(zx_number(year) + calendar_epoch(calendar));
 }
 
+/* Resolve the fields of a calendar with its own months. Omitted fields come
+ * from the receiver of with(). A year only checks a month-day. */
+static IsoDate calendar_resolve(int kind, int calendar, const IsoTime *base, Value year,
+                                Value month, MonthCode code, Value day, int reject) {
+  IsoDate fields = {0, 0, 1};
+  MonthCode kept = {0, 0};
+  if (base) {
+    fields = calendar_fields(calendar, base->date);
+    kept = calendar_code(calendar, fields);
+  }
+  if (kind == T_YEAR_MONTH) {
+    fields.day = 1;
+  } else if (!absent(day)) {
+    fields.day = (int)fmin(zx_number(day), 99);
+  }
+  if (code.month && !calendar_code_valid(calendar, code)) {
+    temporal_range("invalid calendar month code");
+  }
+  if (kind == T_MONTH_DAY && absent(year)) {
+    return calendar_reference(calendar, code.month ? code : kept, fields.day, reject);
+  }
+  if (!absent(year)) {
+    fields.year = calendar_year(zx_number(year));
+  }
+  if (code.month || absent(month)) {
+    fields.month =
+        calendar_month(calendar, fields.year, code.month ? code : kept, reject);
+    if (!absent(month) && zx_number(month) != fields.month) {
+      temporal_range("month disagrees with monthCode");
+    }
+  } else {
+    int last = calendar_months(calendar, fields.year);
+    if (reject && zx_number(month) > last) {
+      temporal_range("Temporal component out of range");
+    }
+    fields.month = (int)fmin(zx_number(month), last);
+  }
+  int last = calendar_days(calendar, fields.year, fields.month);
+  if (fields.day > last) {
+    if (reject) {
+      temporal_range("Temporal component out of range");
+    }
+    fields.day = last;
+  }
+  IsoDate date = calendar_date(calendar, fields);
+  if (kind == T_YEAR_MONTH) {
+    iso_validate_month(date);
+    return date;
+  }
+  iso_validate(date);
+  return kind == T_MONTH_DAY
+             ? calendar_reference(calendar, calendar_code(calendar, fields), fields.day,
+                                  reject)
+             : date;
+}
+
 /* PrepareCalendarFields reads and converts each property in lexicographic
  * order. Resolve required fields before constraining the calendar values. */
 static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime *base,
@@ -316,9 +403,9 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
   int zone = kind == T_ZONED || kind == T_RELATIVE;
   Value day = date && kind != T_YEAR_MONTH ? temporal_number_field(value, "day", 1)
                                            : zx_undefined();
-  Value era = t.calendar ? temporal_string_option(value, "era") : zx_undefined();
-  Value era_year =
-      t.calendar ? temporal_number_field(value, "eraYear", 0) : zx_undefined();
+  int eras = calendar_has_eras(t.calendar);
+  Value era = eras ? temporal_string_option(value, "era") : zx_undefined();
+  Value era_year = eras ? temporal_number_field(value, "eraYear", 0) : zx_undefined();
   Value clock[6];
   if (time) {
     const int order[] = {0, 4, 3, 1};
@@ -371,7 +458,7 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
     }
   }
   Value year = date ? temporal_number_field(value, "year", 0) : zx_undefined();
-  if (t.calendar) {
+  if (eras) {
     year = calendar_iso_year(t.calendar, era, era_year, year);
   }
   Value choice;
@@ -380,7 +467,6 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
   int reject = temporal_reject(options);
   if (date) {
     supplied |= !absent(day) || !absent(month) || !absent(code) || !absent(year);
-    double d = zx_number(day), m = zx_number(month), y = zx_number(year);
     if (!base) {
       if (absent(year) && kind != T_MONTH_DAY) {
         type_error("year is required");
@@ -392,6 +478,18 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
         type_error("day is required");
       }
     }
+    if (kind == T_MONTH_DAY && t.calendar && absent(year) && !absent(month)) {
+      type_error("month requires a year");
+    }
+  }
+  if (date && calendar_own_months(t.calendar)) {
+    if (!absent(code) && !code_month) {
+      temporal_range("invalid calendar month code");
+    }
+    t.date = calendar_resolve(kind, t.calendar, base, year, month,
+                              (MonthCode){code_month, leap}, day, reject);
+  } else if (date) {
+    double d = zx_number(day), m = zx_number(month), y = zx_number(year);
     if (!absent(year)) {
       /* For ISO month-days only leap status matters. Reduce before the
        * integer conversion so even a large finite year can constrain Feb 29. */
@@ -794,19 +892,21 @@ static IsoTime temporal_add(int kind, IsoTime t, const TemporalDuration *d,
     return t;
   }
   int64_t days = sign * (ns.days + (int64_t)d->fields[2] * 7 + (int64_t)d->fields[3]);
-  int64_t months = sign * ((int64_t)d->fields[0] * 12 + (int64_t)d->fields[1]);
+  int64_t years = sign * (int64_t)d->fields[0], months = sign * (int64_t)d->fields[1];
   if (kind == T_YEAR_MONTH) {
-    t.date.day = duration_sign(d) * sign < 0 ? iso_days(t.date.year, t.date.month) : 1;
+    IsoDate fields = calendar_fields(t.calendar, t.date);
+    fields.day = 1;
+    t.date = calendar_date(t.calendar, fields);
     iso_validate(t.date);
   }
-  IsoDate anchor = iso_add_months(t.date, months);
-  if (reject && kind != T_YEAR_MONTH && anchor.day != t.date.day) {
-    temporal_range("day outside destination month");
-  }
+  IsoDate anchor = calendar_add(t.calendar, t.date, years, months,
+                                !reject                ? 0
+                                : kind == T_YEAR_MONTH ? REJECT_MONTH
+                                                       : REJECT_MONTH | REJECT_DAY);
   if (kind == T_ZONED && t.region) {
     // Calendar units keep the wall clock. Clock units measure elapsed time.
     int64_t calendar_days = days - sign * ns.days;
-    if (months || calendar_days) {
+    if (years || months || calendar_days) {
       t.date = iso_date(iso_day(anchor) + calendar_days);
       iso_compatible(&t);
     }
@@ -830,7 +930,7 @@ static IsoTime temporal_add(int kind, IsoTime t, const TemporalDuration *d,
   }
   t.date = iso_date(iso_day(anchor) + days);
   if (kind == T_YEAR_MONTH) {
-    t.date.day = 1;
+    t.date = calendar_first(t.calendar, t.date);
   }
   if (kind == T_INSTANT || kind == T_ZONED) {
     iso_utc(t);
@@ -848,19 +948,6 @@ static int64_t temporal_round_step(int unit, int n) {
     temporal_range("invalid rounding increment");
   }
   return n * temporal_sizes[unit];
-}
-
-/* Count whole ISO months before constraining the day. January 31 through
- * February 29 is 29 days, even though adding one month also reaches it. */
-static int temporal_months(IsoTime start, IsoTime end, int direction) {
-  int months =
-      (end.date.year - start.date.year) * 12 + end.date.month - start.date.month;
-  int days = end.date.day - start.date.day;
-  if (months &&
-      (days * direction < 0 || (!days && (end.time - start.time) * direction < 0))) {
-    months -= direction;
-  }
-  return months;
 }
 
 static Span temporal_distance(IsoTime start, IsoTime end) {
@@ -895,9 +982,9 @@ static Span temporal_round_days(Span elapsed, const IsoTime *zone, IsoTime end,
 
 /* Construct each endpoint from the receiver. Repeated month additions would
  * drift at short months, and a zoned calendar week need not last 168 hours. */
-static IsoTime temporal_boundary(IsoTime start, int64_t months, int64_t weeks) {
-  if (months || weeks) {
-    start.date = iso_add_months(start.date, months);
+static IsoTime temporal_boundary(IsoTime start, CalendarSpan span, int64_t weeks) {
+  if (span.years || span.months || weeks) {
+    start.date = calendar_after(start, span);
     start.date = iso_date(iso_day(start.date) + 7 * weeks);
     if (start.region) {
       iso_compatible(&start);
@@ -906,17 +993,30 @@ static IsoTime temporal_boundary(IsoTime start, int64_t months, int64_t weeks) {
   return start;
 }
 
+/* COUNT more years, months, weeks or days after the units already in BASE. */
+static IsoTime temporal_step(IsoTime start, CalendarSpan base, int unit,
+                             int64_t count) {
+  if (unit < 2) {
+    *(unit ? &base.months : &base.years) += (int)count;
+    count = 0;
+  } else if (unit == 3) {
+    return duration_day_anchor(start, (int)count);
+  }
+  return temporal_boundary(start, base, count);
+}
+
 static Value temporal_round_calendar(IsoTime start, IsoTime end, int largest,
                                      int smallest, int increment, Value mode,
                                      int since) {
   int direction = span_sign(temporal_distance(start, end));
   int sign = since ? -1 : 1;
-  int months = largest < 2 ? temporal_months(start, end, direction) : 0;
-  int base = 0;
-  int64_t count;
+  CalendarSpan base = {0, 0};
+  int64_t count = 0;
+  if (largest < 2) {
+    base = calendar_between(start, end, direction, largest);
+  }
   if (smallest == 2) {
-    base = months;
-    int days = iso_day(end.date) - iso_day(iso_add_months(start.date, base));
+    int days = iso_day(end.date) - iso_day(calendar_after(start, base));
     count = days / 7;
     if (count &&
         span_sign(temporal_distance(temporal_boundary(start, base, count), end)) *
@@ -925,26 +1025,27 @@ static Value temporal_round_calendar(IsoTime start, IsoTime end, int largest,
       count -= direction;
     }
   } else if (smallest == 1) {
-    base = largest == 0 ? months / 12 * 12 : 0;
-    count = months - base;
+    count = base.months;
+    base.months = 0;
   } else {
-    count = months / 12;
+    count = base.years;
+    base = (CalendarSpan){0, 0};
   }
-  int factor = smallest == 0 ? 12 : smallest == 1 ? 1 : 0;
   count = count / increment * increment;
-  IsoTime near = temporal_boundary(start, base + count * factor, factor ? 0 : count);
+  IsoTime near = temporal_step(start, base, smallest, count);
   Span rest = span_magnitude(temporal_distance(near, end));
-  int comparison = -1, at_next = 0;
+  int comparison = -1, at_next = 0, advanced = 0;
   int64_t next = count + direction * increment;
-  if (span_sign(rest)) {
-    IsoTime far = temporal_boundary(start, base + next * factor, factor ? 0 : next);
+  if (span_sign(rest) || increment > 1) {
+    IsoTime far = temporal_step(start, base, smallest, next);
     /* Constraining a short month can put its last day just before the
      * destination, for example January 31 plus a month and ten hours. */
-    if (factor && span_sign(temporal_distance(far, end)) == direction) {
+    if (smallest < 2 && span_sign(temporal_distance(far, end)) == direction) {
       count = next;
+      advanced = 1;
       rest = span_magnitude(temporal_distance(far, end));
       next += direction * increment;
-      far = temporal_boundary(start, base + next * factor, 0);
+      far = temporal_step(start, base, smallest, next);
     }
     Span remaining = span_magnitude(temporal_distance(far, end));
     comparison = span_compare(rest, remaining);
@@ -954,22 +1055,75 @@ static Value temporal_round_calendar(IsoTime start, IsoTime end, int largest,
                                     count / increment % 2 != 0, comparison);
   if (span_sign(rest) && (up || at_next)) {
     count = next;
+    advanced = 1;
   }
   TemporalDuration result = {0};
   if (smallest == 2) {
     result.fields[2] = sign * count;
-  } else if (smallest == 1 && largest == 0 && (count >= 12 || count <= -12)) {
-    /* A month increment can jump past the next year boundary. */
-    months = base + 12 * direction;
+  } else if (smallest == 1) {
+    base.months = (int)count;
+    if (!largest && advanced) {
+      /* A month increment can jump past the next year boundary. */
+      base = calendar_carry(start, base, direction);
+    }
   } else {
-    months = (int)(base + factor * count);
+    base.years = (int)count;
   }
-  if (largest == 0) {
-    result.fields[0] = sign * (months / 12);
-    months %= 12;
-  }
-  result.fields[1] = sign * months;
+  result.fields[0] = sign * base.years;
+  result.fields[1] = sign * base.months;
   return temporal_create(T_DURATION, &result);
+}
+
+static Value duration_total(const TemporalDuration *d, Value options) {
+  DurationRelative relative =
+      duration_relative(zxv_is_string(options) ? zx_undefined() : options);
+  int unit = temporal_required_unit(options, "unit");
+  Span nanos = duration_relative_ns(d, relative, unit);
+  if (unit > 3 || (unit > 1 && !(relative.zoned && relative.start.region))) {
+    SpanQuotient parts = span_divide(nanos, temporal_sizes[unit]);
+    return zxv_number(
+        parts.sign * span_ratio(parts.quotient, parts.remainder, temporal_sizes[unit]) +
+        0.0);
+  }
+  /* Calendar units have no fixed length. Measure the last one between the
+   * instants where it starts and ends. */
+  IsoTime start = relative.start;
+  IsoTime end =
+      temporal_add(relative.zoned ? T_ZONED : T_DATETIME, start, d, 0, zx_undefined());
+  int direction = span_sign(temporal_distance(start, end));
+  if (!direction) {
+    return zxv_number(0);
+  }
+  CalendarSpan none = {0, 0};
+  int64_t count;
+  if (unit < 2) {
+    CalendarSpan whole = calendar_between(start, end, direction, unit);
+    count = unit ? whole.months : whole.years;
+  } else {
+    count = (iso_day(end.date) - iso_day(start.date)) / (unit == 2 ? 7 : 1);
+  }
+  IsoTime from = temporal_step(start, none, unit, count);
+  while (count && span_sign(temporal_distance(from, end)) == -direction) {
+    count -= direction;
+    from = temporal_step(start, none, unit, count);
+  }
+  IsoTime to = temporal_step(start, none, unit, count + direction);
+  /* Constraining a short month can put its last day before the end. */
+  if (span_sign(temporal_distance(to, end)) == direction) {
+    count += direction;
+    from = to;
+    to = temporal_step(start, none, unit, count + direction);
+  }
+  Span rest = span_magnitude(temporal_distance(from, end));
+  Span length = span_magnitude(temporal_distance(from, to));
+  if (!span_sign(length)) {
+    temporal_range("invalid calendar unit length");
+  }
+  SpanCount units = {0, (uint64_t)llabs(count)};
+  return zxv_number(direction *
+                        span_ratio(units, (uint64_t)(rest.days * NS_DAY + rest.ns),
+                                   (uint64_t)(length.days * NS_DAY + length.ns)) +
+                    0.0);
 }
 
 /* Only whole local days can become weeks, months or years. In particular,
@@ -981,13 +1135,10 @@ static TemporalDuration temporal_zoned_balance(IsoTime start, int64_t days, Span
   if (largest < 2 && days) {
     IsoTime anchor = start;
     anchor.date = iso_date(iso_day(start.date) + days);
-    int months = temporal_months(start, anchor, days < 0 ? -1 : 1);
-    days = iso_day(anchor.date) - iso_day(iso_add_months(start.date, months));
-    if (!largest) {
-      result.fields[0] = sign * (months / 12);
-      months %= 12;
-    }
-    result.fields[1] = sign * months;
+    CalendarSpan whole = calendar_between(start, anchor, days < 0 ? -1 : 1, largest);
+    days = iso_day(anchor.date) - iso_day(calendar_after(start, whole));
+    result.fields[0] = sign * whole.years;
+    result.fields[1] = sign * whole.months;
   } else if (largest == 2) {
     result.fields[2] = sign * (days / 7);
     days %= 7;
@@ -1021,7 +1172,8 @@ static TemporalDuration temporal_round_zoned(IsoTime start, IsoTime end, int lar
     Span day = temporal_distance(anchor, next);
     if (span_compare(span_magnitude(rounded), span_magnitude(day)) >= 0) {
       days += direction;
-      rounded = span_add(rounded, since ? day : span_negate(day));
+      rounded = duration_round_ns(span_add(rounded, since ? day : span_negate(day)),
+                                  step, mode);
     }
   }
   return temporal_zoned_balance(start, days, rounded, largest, since);
@@ -1068,7 +1220,8 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
     }
   }
   if (kind == T_YEAR_MONTH) {
-    start.date.day = end.date.day = 1;
+    start.date = calendar_first(start.calendar, start.date);
+    end.date = calendar_first(end.calendar, end.date);
     if (temporal_compare(start, end)) {
       iso_validate(start.date);
       iso_validate(end.date);
@@ -1078,20 +1231,18 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
     return temporal_round_calendar(start, end, largest, smallest, increment,
                                    absent(mode) ? zx("trunc") : mode, since);
   }
-  IsoDate origin = start.date;
-  int months = 0;
+  IsoTime origin = start;
+  CalendarSpan whole = {0, 0};
   if (largest < 2) {
-    months = temporal_months(start, end, temporal_compare(end, start));
-    start.date = iso_add_months(start.date, months);
+    whole = calendar_between(start, end, temporal_compare(end, start), largest);
+    start.date = calendar_after(start, whole);
   }
   int days = iso_day(end.date) - iso_day(start.date);
   Span ns = span_of(days, end.time - start.time);
   if (absent(mode)) {
     mode = zx("trunc");
   }
-  if (since) {
-    months = -months;
-  }
+  int sign = since ? -1 : 1;
   if (smallest == 3) {
     ns = temporal_round_days(ns, NULL, end, increment, mode, since);
   } else {
@@ -1101,21 +1252,19 @@ static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value opt
   /* A rounded clock remainder can carry the last day into a new month.
    * Compare against the boundary from the original date to preserve its day. */
   if (largest < 2 && llabs(ns.days) > abs(days)) {
-    int sign = since ? -1 : 1;
-    int direction = span_sign(ns);
-    int next = sign * (months + direction);
-    int length = iso_day(iso_add_months(origin, next)) - iso_day(start.date);
+    int direction = sign * span_sign(ns);
+    CalendarSpan next = {whole.years, whole.months + direction};
+    int length = iso_day(calendar_after(origin, next)) - iso_day(start.date);
     if (llabs(ns.days) >= abs(length)) {
-      months += direction;
+      whole = largest ? next : calendar_carry(origin, next, direction);
       ns = span_of(ns.days - sign * length, ns.ns);
     }
   }
   TemporalDuration d = duration_balance(ns, largest < 2 ? 3 : largest);
-  if (largest == 0) {
-    d.fields[0] = months / 12;
-    months %= 12;
+  if (largest < 2) {
+    d.fields[0] = sign * whole.years;
+    d.fields[1] = sign * whole.months;
   }
-  d.fields[1] = months;
   return temporal_create(T_DURATION, &d);
 }
 
@@ -1166,6 +1315,10 @@ static Value temporal_duration_method(const TemporalDuration *d, Value name,
     }
     if (relative.zoned && largest <= 3) {
       IsoTime end = temporal_add(T_ZONED, relative.start, d, 0, zx_undefined());
+      if (!duration_sign(d) && smallest > 3 && (smallest != 9 || increment != 1)) {
+        /* Rounding measures the first day, even for an empty duration. */
+        duration_day_anchor(relative.start, 1);
+      }
       result = temporal_round_zoned(relative.start, end, largest, smallest, increment,
                                     mode, 0);
       duration_validate(&result);
@@ -1178,24 +1331,14 @@ static Value temporal_duration_method(const TemporalDuration *d, Value name,
       ns = duration_round_ns(ns, temporal_round_step(smallest, increment), mode);
     }
     if (largest < 2) {
-      /* Find the last whole month from the original anchor. Adding each
-       * month in turn would drift for dates at the end of the month. */
-      IsoDate start = relative.start.date;
-      int64_t days = ns.days;
-      IsoDate end = iso_date(iso_day(start) + days);
-      int months = (end.year - start.year) * 12 + end.month - start.month;
-      int anchor = iso_day(iso_add_months(start, months)) - iso_day(start);
-      if ((anchor - days) * duration_sign(d) > 0) {
-        months -= duration_sign(d);
-        anchor = iso_day(iso_add_months(start, months)) - iso_day(start);
-      }
-      ns = span_of(ns.days - anchor, ns.ns);
-      result = duration_balance(ns, 3);
-      if (!largest) {
-        result.fields[0] = months / 12;
-        months %= 12;
-      }
-      result.fields[1] = months;
+      IsoTime start = relative.start, end = start;
+      end.date = iso_date(iso_day(start.date) + ns.days);
+      iso_shift(&end, ns.ns);
+      CalendarSpan whole = calendar_between(start, end, span_sign(ns), largest);
+      int anchor = iso_day(calendar_after(start, whole)) - iso_day(start.date);
+      result = duration_balance(span_of(ns.days - anchor, ns.ns), 3);
+      result.fields[0] = whole.years;
+      result.fields[1] = whole.months;
     } else {
       result = duration_balance(ns, largest);
     }
@@ -1246,26 +1389,9 @@ static Value temporal_locale(int kind, Value self, Value locale, Value options) 
                                            : NEEDS_DATE | NEEDS_TIME;
   Value format =
       date_format(locale, options, fields, fields | (kind == T_ZONED ? NEEDS_ZONE : 0));
-  Value calendar = zx_get(zx_get(format, 1), "calendar");
-  if ((partial || t.calendar) && !named(calendar, calendar_names[t.calendar])) {
-    temporal_range("mismatched calendars");
-  }
-  if (partial) {
-    // Restrict the resolved date pattern to the two fields the value owns.
-    Value skeleton = zx_get(format, 4);
-    char marks[64];
-    int used = 0;
-    for (int i = 0; i < zx_length(skeleton) && used < 63; i++) {
-      int c = zx_char_code(skeleton, i);
-      if (c == 'M' || c == 'L' || c == (kind == T_MONTH_DAY ? 'd' : 'y')) {
-        marks[used++] = (char)c;
-      }
-    }
-    marks[used] = 0;
-    if (!used) {
-      type_error("no matching date fields");
-    }
-    zx_set(format, 2, zxv_locale(DATA_PATTERN, zx_list(zx_get(format, 0), marks)));
+  temporal_same_calendar(format, kind, t.calendar);
+  if (kind != T_ZONED) {
+    format = temporal_format(format, kind);
   }
   if (kind == T_ZONED) {
     char offset[16];
@@ -1275,8 +1401,6 @@ static Value temporal_locale(int kind, Value self, Value locale, Value options) 
            : t.utc  ? zx("UTC")
                     : zxv_concat(zx("GMT"), zx(offset)));
     t = iso_utc(t);
-  } else if (kind != T_INSTANT) {
-    zx_set(format, 3, "UTC");
   }
   return date_text(format, iso_day(t.date) * 86400000.0 + t.time / 1000000);
 }
@@ -1323,16 +1447,20 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
              (named(name, "toPlainDateTime") && kind == T_DATE)) {
     t.time = absent(arg) ? 0 : temporal_from_iso(T_TIME, arg).time;
     if (kind == T_ZONED) {
-      iso_compatible(&t);
+      if (absent(arg)) {
+        iso_midnight(&t);
+      } else {
+        iso_compatible(&t);
+      }
       iso_utc(t);
     } else {
       kind = T_DATETIME;
     }
   } else if (named(name, "toZonedDateTime")) {
-    Value zone = arg;
+    Value zone = arg, clock = zx_undefined();
     if (kind == T_DATE && object(arg) && temporal_kind(arg) != T_ZONED) {
       zone = zx_get(arg, "timeZone");
-      Value clock = zx_get(arg, "plainTime");
+      clock = zx_get(arg, "plainTime");
       if (!absent(clock)) {
         t.time = temporal_from_iso(T_TIME, clock).time;
       }
@@ -1341,6 +1469,8 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     if (kind == T_DATETIME) {
       Value choice = temporal_disambiguation(temporal_arg(args, n, 1));
       iso_wall(&t, choice, 0, 0, zx_undefined(), 0);
+    } else if (absent(clock)) {
+      iso_midnight(&t);
     } else {
       iso_compatible(&t);
     }
@@ -1371,10 +1501,10 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     t.time = (int64_t)(at - days * 86400) * NS_SECOND;
     iso_project(&t);
   } else if (named(name, "toPlainYearMonth")) {
-    t.date.day = 1;
+    t.date = calendar_first(t.calendar, t.date);
     kind = T_YEAR_MONTH;
   } else if (named(name, "toPlainMonthDay")) {
-    t.date.year = 1972;
+    t.date = calendar_month_day(t.calendar, t.date);
     kind = T_MONTH_DAY;
   } else if (named(name, "toPlainDate") &&
              (kind == T_MONTH_DAY || kind == T_YEAR_MONTH)) {
@@ -1383,7 +1513,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     }
     const char *key = kind == T_MONTH_DAY ? "year" : "day";
     Value field;
-    if (kind == T_MONTH_DAY && t.calendar) {
+    if (kind == T_MONTH_DAY && calendar_has_eras(t.calendar)) {
       Value era = temporal_string_option(arg, "era");
       Value era_year = temporal_number_field(arg, "eraYear", 0);
       field = calendar_iso_year(t.calendar, era, era_year,
@@ -1394,16 +1524,24 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     if (absent(field)) {
       type_error("missing date field");
     }
-    if (kind == T_MONTH_DAY) {
-      t.date.year = temporal_int(field, -271821, 275760);
+    if (calendar_own_months(t.calendar)) {
+      Value number = zxv_number(temporal_truncated(field, kind == T_YEAR_MONTH));
+      Value none = zx_undefined();
+      int year = kind == T_MONTH_DAY;
+      t.date = calendar_resolve(T_DATE, t.calendar, &t, year ? number : none, none,
+                                (MonthCode){0, 0}, year ? none : number, 0);
     } else {
-      t.date.day = temporal_component(field, 1, 31, 0);
+      if (kind == T_MONTH_DAY) {
+        t.date.year = temporal_int(field, -271821, 275760);
+      } else {
+        t.date.day = temporal_component(field, 1, 31, 0);
+      }
+      int last = iso_days(t.date.year, t.date.month);
+      if (t.date.day > last) {
+        t.date.day = last;
+      }
+      iso_validate(t.date);
     }
-    int last = iso_days(t.date.year, t.date.month);
-    if (t.date.day > last) {
-      t.date.day = last;
-    }
-    iso_validate(t.date);
     kind = T_DATE;
   } else if (named(name, "round")) {
     int direct = zxv_is_string(arg);
@@ -1473,12 +1611,12 @@ static Value temporal_field(int kind, Value self, Value key) {
     return zxv_number(duration_sign(&d));
   }
   IsoTime t = temporal_time(self);
-  IsoDate date = t.date;
+  IsoDate date = calendar_fields(t.calendar, t.date);
   if (named(key, "calendarId")) {
     return zx(calendar_names[t.calendar]);
   }
   if (named(key, "era") || named(key, "eraYear")) {
-    if (!t.calendar) {
+    if (!calendar_has_eras(t.calendar)) {
       return zx_undefined();
     }
     int era_year;
@@ -1496,14 +1634,15 @@ static Value temporal_field(int kind, Value self, Value key) {
   }
   if (named(key, "monthCode")) {
     char code[16];
-    snprintf(code, sizeof code, "M%02d", date.month);
+    MonthCode month = calendar_code(t.calendar, date);
+    snprintf(code, sizeof code, "M%02d%s", month.month, month.leap ? "L" : "");
     return zx(code);
   }
   if (named(key, "dayOfYear")) {
-    return zxv_number(iso_day(date) - iso_january(date.year) + 1);
+    return zxv_number(iso_day(t.date) - calendar_new_year(t.calendar, date.year) + 1);
   }
   if (named(key, "dayOfWeek")) {
-    return zxv_number(((iso_day(date) + 3) % 7 + 7) % 7 + 1);
+    return zxv_number(((iso_day(t.date) + 3) % 7 + 7) % 7 + 1);
   }
   if (named(key, "yearOfWeek") || named(key, "weekOfYear")) {
     if (t.calendar != CAL_ISO) {
@@ -1525,16 +1664,21 @@ static Value temporal_field(int kind, Value self, Value key) {
     return zxv_number(7);
   }
   if (named(key, "daysInMonth")) {
-    return zxv_number(iso_days(date.year, date.month));
+    return zxv_number(calendar_days(t.calendar, date.year, date.month));
   }
   if (named(key, "monthsInYear")) {
-    return zxv_number(12);
+    return zxv_number(calendar_months(t.calendar, date.year));
   }
   if (named(key, "inLeapYear")) {
-    return zxv_boolean(iso_leap(date.year));
+    if (calendar_lunisolar(t.calendar)) {
+      return zxv_boolean(calendar_months(t.calendar, date.year) == 13);
+    }
+    int islamic = t.calendar >= CAL_ISLAMIC_CIVIL && t.calendar <= CAL_ISLAMIC_UMALQURA;
+    return zxv_boolean(calendar_year_days(t.calendar, date.year) >
+                       (islamic ? 354 : 365));
   }
   if (named(key, "daysInYear")) {
-    return zxv_number(365 + iso_leap(date.year));
+    return zxv_number(calendar_year_days(t.calendar, date.year));
   }
   if (named(key, "hoursInDay")) {
     return zxv_number((double)iso_day_boundaries(t) / NS_HOUR);
@@ -1855,7 +1999,7 @@ static void installTemporal(Value global) {
   }
   engine_install();
   Value tagKey = WELL_KNOWN("toStringTag");
-  state_key = zx_object();
+  state_key = zx_call(zx_import("./temporal-state.c", "stateKey"));
   state_set = ENGINE_STATE_SET;
   state_get = ENGINE_STATE_GET;
   make_bigint = ENGINE_BIGINT;

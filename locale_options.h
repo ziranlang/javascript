@@ -237,6 +237,14 @@ static Value type_option(Value options, const char *key) {
     return value;
   }
   value = string_of(value);
+  if (!strcmp(key, "firstDayOfWeek") && zx_length(value) == 1) {
+    int day = (int)zx_char_code(value, 0) - '0';
+    static const char *const names[] = {"sun", "mon", "tue", "wed",
+                                        "thu", "fri", "sat"};
+    if (day >= 0 && day <= 7) {
+      return zx(names[day % 7]);
+    }
+  }
   int length = zx_length(value), run = 0, valid = length > 0;
   for (int i = 0; i <= length && valid; i++) {
     int c = i < length ? (int)zx_char_code(value, i) : '-';

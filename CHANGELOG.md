@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- `Intl.DurationFormat` formats unit lists and digital clocks with locale-specific digits, separators and fractional seconds.
+- `Intl.Locale` reports regional preferences, script direction, time zones and week settings. `Intl.DurationFormat` formats localized unit lists and digital clocks.
 - String searches reject positions that convert to BigInt and ignore extra arguments. Padding skips filler conversion when the text is already long enough.
 - Deferred imports resolve computed paths and expose live bindings on demand. Built-in methods reuse private property descriptors.
 - Import date-fns, Day.js and Luxon for calendar arithmetic, intervals, durations, parsing, formatting and time zone queries.

@@ -490,6 +490,7 @@ static Value locale_format(Value tag, Value options) {
   }
   KEY("ca", type_option(options, "calendar"))
   KEY("co", type_option(options, "collation"))
+  KEY("fw", type_option(options, "firstDayOfWeek"))
   KEY("hc", choice_option(options, owner, "hourCycle", cycle_words, NULL))
   KEY("kf", choice_option(options, owner, "caseFirst", "upper lower false", NULL))
   Value numeric = option_of(options, "numeric");
@@ -891,21 +892,29 @@ static Value locale_method(Value context, Value call) {
   return instance(I_LOCALE, absent(likely) ? tag : likely);
 }
 
+#include "locale_info.h"
+
 static const struct {
   const char *name, *key;
   int part;
-} locale_fields[] = {{"baseName", NULL, PART_BASE}, {"calendar", "ca", 0},
-                     {"caseFirst", "kf", 0},        {"collation", "co", 0},
-                     {"hourCycle", "hc", 0},        {"language", NULL, PART_LANGUAGE},
-                     {"numberingSystem", "nu", 0},  {"numeric", "kn", 0},
-                     {"region", NULL, PART_REGION}, {"script", NULL, PART_SCRIPT}};
+} locale_fields[] = {{"baseName", NULL, PART_BASE},
+                     {"calendar", "ca", 0},
+                     {"caseFirst", "kf", 0},
+                     {"collation", "co", 0},
+                     {"firstDayOfWeek", "fw", 0},
+                     {"hourCycle", "hc", 0},
+                     {"language", NULL, PART_LANGUAGE},
+                     {"numberingSystem", "nu", 0},
+                     {"numeric", "kn", 0},
+                     {"region", NULL, PART_REGION},
+                     {"script", NULL, PART_SCRIPT}};
 
 static Value locale_field(Value context, Value call) {
   int at = (int)zx_number(context);
   Value tag = locale_tag(argument(call, 0), locale_fields[at].name);
   const char *key = locale_fields[at].key;
-  Value value = zxv_locale(DATA_PART, key ? zx_list(tag, key)
-                                          : zx_list(tag, locale_fields[at].part));
+  Value value = key ? locale_keyword(tag, key)
+                    : zxv_locale(DATA_PART, zx_list(tag, locale_fields[at].part));
   if (key && !strcmp(key, "kn")) {
     return zxv_boolean(!absent(value) && !named(value, "false"));
   }
@@ -992,6 +1001,9 @@ static void class_members(Value proto, int kind) {
     METHOD(proto, "toString", 0, locale_method, 0);
     METHOD(proto, "minimize", 0, locale_method, 1);
     METHOD(proto, "maximize", 0, locale_method, 2);
+    for (int i = 0; i < (int)(sizeof info_names / sizeof *info_names); i++) {
+      METHOD(proto, info_names[i], 0, locale_info, i);
+    }
     for (int i = 0; i < (int)(sizeof locale_fields / sizeof *locale_fields); i++) {
       GETTER(proto, locale_fields[i].name, locale_field, i);
     }

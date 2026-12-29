@@ -101,8 +101,14 @@ into a skeleton, `locale_date.h` date options into a pattern, and `locale_text.h
 holds the collation options. A browser keeps its own `Intl`. Numbers format for common
 locales without locale data, so `toLocaleString` with plain digits works on every host.
 
-`Intl.DurationFormat` is missing. Texts follow the installed locale data, so they
-can differ between its releases.
+`Intl.DurationFormat` formats digital clocks and localized unit lists.
+`Intl.Locale` reads the host's canonical tags, likely subtags and numbering
+systems. `generate-locale-info.py` extracts regional preferences and script
+direction from Unicode CLDR 48, collation names from ICU 76.1 and regional
+time zones from IANA 2026f. The resulting tables travel with the C99 module,
+so all targets use them without opening data files at run time. See
+`LICENSE.unicode` for the Unicode terms. Luxon and `Intl.Locale` share the
+week rules in `locale_week.h`. Formatted text can vary with host locale data.
 
 Android apps use the locale data of the device, so older versions know less:
 

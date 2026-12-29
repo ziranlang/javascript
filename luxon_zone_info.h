@@ -8,15 +8,12 @@ static Value lz_locale(Value opts) {
   return zx_truth(loc) ? loc : zx("en-US");
 }
 
-static int lz_region(Value region, const char *group) {
-  return zx_truth(zx_method(zx(group), "includes", zx_join(" ", region, " ")));
-}
+#include "locale_week.h"
 
-/* CLDR territory overrides for the ISO weekday numbering used by Luxon. */
 static Value lz_week(Value key, Value opts) {
   Value settings = zx_get(lux_settings, "defaultWeekSettings");
-  int first = 1, minimal = 1;
-  Value weekend = zx_list(6, 7);
+  int first, minimal;
+  Value weekend;
   if (zx_truth(settings)) {
     first = zx_number(zx_get(settings, "firstDay"));
     minimal = zx_number(zx_get(settings, "minimalDays"));
@@ -24,35 +21,7 @@ static Value lz_week(Value key, Value opts) {
   } else {
     Value tag = zxv_locale(LZ_LIKELY, zx_list(lz_locale(opts), 1));
     Value r = zxv_locale(LZ_PART, zx_list(tag, 3));
-    if (lz_region(r,
-                  " AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN IS JM "
-                  "JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA "
-                  "SG SV TH TT TW UM US VE VI WS YE ZA ZW ")) {
-      first = 7;
-    }
-    if (lz_region(r, " AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY ")) {
-      first = 6;
-    }
-    if (zx_equal(r, "MV")) {
-      first = 5;
-    }
-    if (lz_region(r,
-                  " AD AT AX BE BG CH CZ DE DK EE ES FI FJ FO FR GB GF GG GI GP GR HU "
-                  "IE IM IS IT JE LI LT LU MC MQ NL NO PL PT RE RU SE SJ SK SM VA ")) {
-      minimal = 4;
-    }
-    if (lz_region(r, " BH DZ EG IL IQ JO KW LY OM QA SA SD SY YE ")) {
-      weekend = zx_list(5, 6);
-    }
-    if (zx_equal(r, "AF")) {
-      weekend = zx_list(4, 5);
-    }
-    if (zx_equal(r, "IR")) {
-      weekend = zx_list(5);
-    }
-    if (zx_equal(r, "IN") || zx_equal(r, "UG")) {
-      weekend = zx_list(7);
-    }
+    region_week(r, &first, &minimal, &weekend);
   }
   if (zx_equal(key, "getWeekendWeekdays")) {
     return weekend;

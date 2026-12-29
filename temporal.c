@@ -10,7 +10,7 @@
 #include "engine.h"
 #include "constructor.h"
 
-/* Temporal over ISO 8601 and Gregorian calendars, UTC, IANA zones and fixed offsets.
+/* Temporal over calendars with ISO months, UTC, IANA zones and fixed offsets.
  * Every object keeps its fields as hidden state that only this module can read. */
 enum {
   T_DATE,
@@ -72,7 +72,7 @@ static IsoTime temporal_time(Value value) {
                .time = (int64_t)zx_number(zx_get(state, 4)),
                .offset = integer(zx_get(state, 5)),
                .utc = integer(zx_get(state, 6)),
-               .gregory = integer(zx_get(state, 7))};
+               .calendar = integer(zx_get(state, 7))};
   t.zone = zx_get(state, 8);
   t.region = !absent(t.zone);
   return t;
@@ -107,7 +107,8 @@ static Value temporal_create(int kind, const void *source) {
     state[count++] = zxv_number((double)t->time);
     state[count++] = zxv_number(t->offset);
     state[count++] = zxv_number(t->utc);
-    state[count++] = zxv_number(kind != T_TIME && kind != T_INSTANT && t->gregory);
+    state[count++] =
+        zxv_number(kind == T_TIME || kind == T_INSTANT ? CAL_ISO : t->calendar);
     if (kind == T_ZONED && t->region) {
       state[count++] = t->zone;
     }
@@ -141,15 +142,13 @@ static int temporal_calendar(Value calendar, int allow_date) {
   if (absent(calendar) ||
       (allow_date && (source == T_DATE || source == T_DATETIME || source == T_ZONED ||
                       source == T_YEAR_MONTH || source == T_MONTH_DAY))) {
-    return absent(calendar) ? 0 : temporal_time(calendar).gregory;
+    return absent(calendar) ? 0 : temporal_time(calendar).calendar;
   }
   char text[512];
   const char *s = temporal_ascii(calendar, text, sizeof text);
-  if (iso_identifier(s, "iso8601")) {
-    return 0;
-  }
-  if (iso_identifier(s, "gregory")) {
-    return 1;
+  int id = calendar_identifier(s);
+  if (id >= 0) {
+    return id;
   }
   if (!allow_date) {
     temporal_range("unsupported calendar");
@@ -165,7 +164,7 @@ static int temporal_calendar(Value calendar, int allow_date) {
   } else if (digits >= 8 || (digits == 4 && s[4] == '-') || *s == '+' || *s == '-') {
     kind = T_DATE;
   }
-  return iso_parse(s, kind, zx_undefined()).gregory;
+  return iso_parse(s, kind, zx_undefined()).calendar;
 }
 
 static int temporal_reject(Value options) {
@@ -216,24 +215,83 @@ static Value temporal_number_field(Value bag, const char *key, int positive) {
   return absent(value) ? value : zxv_number(temporal_truncated(value, positive));
 }
 
-/* Gregorian years share ISO arithmetic, with 1 BCE at signed year zero. */
-static Value gregorian_year(Value era, Value era_year, Value year) {
-  if (absent(era) && absent(era_year)) {
-    return year;
+/* ECMA-402 era and monthCode proposal, tables 2 and 4. The proleptic
+ * Japanese calendar uses Gregorian eras before the 1873 reform. The first
+ * Gregorian date in Meiji was already year 6 of that era. */
+static const struct {
+  const char *name;
+  IsoDate start;
+  int first_year;
+} japanese_eras[] = {{"reiwa", {2019, 5, 1}, 1},
+                     {"heisei", {1989, 1, 8}, 1},
+                     {"showa", {1926, 12, 25}, 1},
+                     {"taisho", {1912, 7, 30}, 1},
+                     {"meiji", {1873, 1, 1}, 6}};
+
+static const char *calendar_era(int calendar, IsoDate date, int *era_year) {
+  int year = date.year - calendar_epoch(calendar);
+  if (calendar == CAL_BUDDHIST) {
+    *era_year = year;
+    return "be";
   }
-  if (absent(era) || absent(era_year)) {
+  if (calendar == CAL_JAPANESE) {
+    for (size_t i = 0; i < sizeof japanese_eras / sizeof japanese_eras[0]; i++) {
+      IsoDate start = japanese_eras[i].start;
+      if (iso_day(date) >= iso_day(start)) {
+        *era_year = year - start.year + japanese_eras[i].first_year;
+        return japanese_eras[i].name;
+      }
+    }
+  }
+  *era_year = year > 0 ? year : 1 - year;
+  if (calendar == CAL_ROC) {
+    return year > 0 ? "roc" : "broc";
+  }
+  return year > 0 ? "ce" : "bce";
+}
+
+static double arithmetic_year(int calendar, Value era, double year) {
+  if (calendar == CAL_BUDDHIST) {
+    if (named(era, "be")) {
+      return year;
+    }
+  } else if (calendar == CAL_ROC) {
+    if (named(era, "roc") || named(era, "broc")) {
+      return named(era, "roc") ? year : 1 - year;
+    }
+  } else {
+    if (named(era, "bce") || named(era, "bc")) {
+      return 1 - year;
+    }
+    if (named(era, "ce") || named(era, "ad")) {
+      return year;
+    }
+    if (calendar == CAL_JAPANESE) {
+      for (size_t i = 0; i < sizeof japanese_eras / sizeof japanese_eras[0]; i++) {
+        if (named(era, japanese_eras[i].name)) {
+          return year + japanese_eras[i].start.year - japanese_eras[i].first_year;
+        }
+      }
+    }
+  }
+  temporal_range("unknown calendar era");
+  return 0;
+}
+
+/* Convert a bag's arithmetic year only once. An omitted year in with()
+ * keeps the receiver's ISO year, even across a mid-year era transition. */
+static Value calendar_iso_year(int calendar, Value era, Value era_year, Value year) {
+  if (absent(era) != absent(era_year)) {
     type_error("era and eraYear must be paired");
   }
-  double y = zx_number(era_year);
-  if (named(era, "bce") || named(era, "bc")) {
-    y = 1 - y;
-  } else if (!named(era, "ce") && !named(era, "ad")) {
-    temporal_range("unknown Gregorian era");
+  if (!absent(era)) {
+    double y = arithmetic_year(calendar, era, zx_number(era_year));
+    if (!absent(year) && zx_number(year) != y) {
+      temporal_range("year disagrees with eraYear");
+    }
+    year = zxv_number(y);
   }
-  if (!absent(year) && zx_number(year) != y) {
-    temporal_range("year disagrees with eraYear");
-  }
-  return zxv_number(y);
+  return absent(year) ? year : zxv_number(zx_number(year) + calendar_epoch(calendar));
 }
 
 /* PrepareCalendarFields reads and converts each property in lexicographic
@@ -250,7 +308,7 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
       type_error("calendar and timeZone cannot be replaced by with");
     }
   } else if (kind != T_TIME) {
-    t.gregory = temporal_calendar(zx_get(value, "calendar"), 1);
+    t.calendar = temporal_calendar(zx_get(value, "calendar"), 1);
   }
   int date = kind != T_TIME;
   int time =
@@ -258,9 +316,9 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
   int zone = kind == T_ZONED || kind == T_RELATIVE;
   Value day = date && kind != T_YEAR_MONTH ? temporal_number_field(value, "day", 1)
                                            : zx_undefined();
-  Value era = t.gregory ? temporal_string_option(value, "era") : zx_undefined();
+  Value era = t.calendar ? temporal_string_option(value, "era") : zx_undefined();
   Value era_year =
-      t.gregory ? temporal_number_field(value, "eraYear", 0) : zx_undefined();
+      t.calendar ? temporal_number_field(value, "eraYear", 0) : zx_undefined();
   Value clock[6];
   if (time) {
     const int order[] = {0, 4, 3, 1};
@@ -313,8 +371,8 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
     }
   }
   Value year = date ? temporal_number_field(value, "year", 0) : zx_undefined();
-  if (t.gregory) {
-    year = gregorian_year(era, era_year, year);
+  if (t.calendar) {
+    year = calendar_iso_year(t.calendar, era, era_year, year);
   }
   Value choice;
   Value mode =
@@ -337,7 +395,7 @@ static IsoTime temporal_bag(int kind, Value value, Value options, const IsoTime 
     if (!absent(year)) {
       /* For ISO month-days only leap status matters. Reduce before the
        * integer conversion so even a large finite year can constrain Feb 29. */
-      if (kind == T_MONTH_DAY && !t.gregory) {
+      if (kind == T_MONTH_DAY && !t.calendar) {
         y = fmod(y, 400);
       }
       if (y < -271821 || y > 275760) {
@@ -474,7 +532,7 @@ static Value temporal_new(int kind, const Value *args, int n) {
       if (!zxv_is_string(zone)) {
         type_error("time zone identifier must be a string");
       }
-      t.gregory = temporal_calendar(temporal_arg(args, n, 2), 0);
+      t.calendar = temporal_calendar(temporal_arg(args, n, 2), 0);
       char id[512];
       iso_zone(&t, temporal_ascii(zone, id, sizeof id));
       iso_project(&t);
@@ -491,11 +549,11 @@ static Value temporal_new(int kind, const Value *args, int n) {
     if (kind == T_DATETIME) {
       t.time = temporal_clock(args + 3, n - 3, 1, 0);
     }
-    t.gregory = temporal_calendar(temporal_arg(args, n,
-                                               kind == T_DATETIME ? 9
-                                               : md || ym         ? 2
-                                                                  : 3),
-                                  0);
+    t.calendar = temporal_calendar(temporal_arg(args, n,
+                                                kind == T_DATETIME ? 9
+                                                : md || ym         ? 2
+                                                                   : 3),
+                                   0);
     Value reference = temporal_arg(args, n, 3);
     if (md && !absent(reference)) {
       year = temporal_truncated(reference, 0);
@@ -657,19 +715,19 @@ static Value temporal_string(Value value, Value options) {
   }
   char out[640] = {0};
   size_t len = 0;
-  show_calendar |= t.gregory && !named(calendar, "never");
+  show_calendar |= t.calendar && !named(calendar, "never");
   char suffix[24] = "";
   if (show_calendar) {
     snprintf(suffix, sizeof suffix, "[%su-ca=%s]",
-             named(calendar, "critical") ? "!" : "", t.gregory ? "gregory" : "iso8601");
+             named(calendar, "critical") ? "!" : "", calendar_names[t.calendar]);
   }
   if (kind != T_TIME) {
-    if (kind != T_MONTH_DAY || show_calendar || t.gregory) {
+    if (kind != T_MONTH_DAY || show_calendar || t.calendar) {
       int y = t.date.year;
       len = snprintf(out, sizeof out, y < 0 || y > 9999 ? "%+07d-" : "%04d-", y);
     }
     len += snprintf(out + len, sizeof out - len, "%02d", t.date.month);
-    if (kind != T_YEAR_MONTH || show_calendar || t.gregory) {
+    if (kind != T_YEAR_MONTH || show_calendar || t.calendar) {
       len += snprintf(out + len, sizeof out - len, "-%02d", t.date.day);
     }
     if (kind == T_DATE || kind == T_YEAR_MONTH || kind == T_MONTH_DAY) {
@@ -971,7 +1029,7 @@ static TemporalDuration temporal_round_zoned(IsoTime start, IsoTime end, int lar
 
 static Value temporal_difference(int kind, IsoTime start, IsoTime end, Value options,
                                  int since) {
-  if (start.gregory != end.gregory) {
+  if (start.calendar != end.calendar) {
     temporal_range("calendar mismatch in Temporal difference");
   }
   int smallest = kind == T_DATE ? 3 : kind == T_YEAR_MONTH ? 1 : 9;
@@ -1189,7 +1247,7 @@ static Value temporal_locale(int kind, Value self, Value locale, Value options) 
   Value format =
       date_format(locale, options, fields, fields | (kind == T_ZONED ? NEEDS_ZONE : 0));
   Value calendar = zx_get(zx_get(format, 1), "calendar");
-  if ((partial || t.gregory) && !named(calendar, t.gregory ? "gregory" : "iso8601")) {
+  if ((partial || t.calendar) && !named(calendar, calendar_names[t.calendar])) {
     temporal_range("mismatched calendars");
   }
   if (partial) {
@@ -1243,7 +1301,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
   if (named(name, "equals")) {
     IsoTime b = temporal_from_iso(kind, arg);
     return zxv_boolean(
-        !temporal_compare(t, b) && t.gregory == b.gregory &&
+        !temporal_compare(t, b) && t.calendar == b.calendar &&
         (kind != T_ZONED || (iso_same_zone(t, b) && t.offset == b.offset)));
   }
   if (named(name, "since") || named(name, "until")) {
@@ -1260,7 +1318,7 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     if (absent(arg)) {
       type_error("calendar is required");
     }
-    t.gregory = temporal_calendar(arg, 1);
+    t.calendar = temporal_calendar(arg, 1);
   } else if (named(name, "withPlainTime") ||
              (named(name, "toPlainDateTime") && kind == T_DATE)) {
     t.time = absent(arg) ? 0 : temporal_from_iso(T_TIME, arg).time;
@@ -1325,10 +1383,11 @@ static Value temporal_method(int kind, Value self, Value name, const Value *args
     }
     const char *key = kind == T_MONTH_DAY ? "year" : "day";
     Value field;
-    if (kind == T_MONTH_DAY && t.gregory) {
+    if (kind == T_MONTH_DAY && t.calendar) {
       Value era = temporal_string_option(arg, "era");
       Value era_year = temporal_number_field(arg, "eraYear", 0);
-      field = gregorian_year(era, era_year, temporal_number_field(arg, "year", 0));
+      field = calendar_iso_year(t.calendar, era, era_year,
+                                temporal_number_field(arg, "year", 0));
     } else {
       field = zx_get(arg, key);
     }
@@ -1416,19 +1475,18 @@ static Value temporal_field(int kind, Value self, Value key) {
   IsoTime t = temporal_time(self);
   IsoDate date = t.date;
   if (named(key, "calendarId")) {
-    return t.gregory ? zx("gregory") : zx("iso8601");
+    return zx(calendar_names[t.calendar]);
   }
   if (named(key, "era") || named(key, "eraYear")) {
-    if (t.gregory) {
-      if (named(key, "era")) {
-        return date.year > 0 ? zx("ce") : zx("bce");
-      }
-      return zxv_number(date.year > 0 ? date.year : 1 - date.year);
+    if (!t.calendar) {
+      return zx_undefined();
     }
-    return zx_undefined();
+    int era_year;
+    const char *era = calendar_era(t.calendar, date, &era_year);
+    return named(key, "era") ? zx(era) : zxv_number(era_year);
   }
   if (named(key, "year")) {
-    return zxv_number(date.year);
+    return zxv_number(date.year - calendar_epoch(t.calendar));
   }
   if (named(key, "month")) {
     return zxv_number(date.month);
@@ -1448,6 +1506,9 @@ static Value temporal_field(int kind, Value self, Value key) {
     return zxv_number(((iso_day(date) + 3) % 7 + 7) % 7 + 1);
   }
   if (named(key, "yearOfWeek") || named(key, "weekOfYear")) {
+    if (t.calendar != CAL_ISO) {
+      return zx_undefined();
+    }
     // The Thursday of an ISO week is always in its week-numbering year.
     int day = iso_day(date);
     int thursday = day + 3 - ((day + 3) % 7 + 7) % 7;

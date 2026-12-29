@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
   IsoDate date;
   int64_t time;
-  int offset, utc, gregory, region;
+  int offset, utc, calendar, region;
   Value zone;
 } IsoTime;
 
@@ -89,6 +89,26 @@ static int iso_identifier(const char *text, const char *lower) {
     }
   }
   return !*text && !*lower;
+}
+
+/* These calendars share ISO months and leap days. Keep the internal date
+ * in ISO coordinates, including for constructors and annotated strings. */
+enum { CAL_ISO, CAL_GREGORY, CAL_BUDDHIST, CAL_ROC, CAL_JAPANESE };
+
+static const char *const calendar_names[] = {"iso8601", "gregory", "buddhist", "roc",
+                                             "japanese"};
+
+static int calendar_identifier(const char *text) {
+  for (int i = 0; i < (int)(sizeof calendar_names / sizeof calendar_names[0]); i++) {
+    if (iso_identifier(text, calendar_names[i])) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int calendar_epoch(int calendar) {
+  return calendar == CAL_BUDDHIST ? -543 : calendar == CAL_ROC ? 1911 : 0;
 }
 
 static int iso_leap(int year) {
@@ -474,12 +494,11 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
       if (!part[5] || (calendar && (critical_calendar || critical))) {
         temporal_range("invalid calendar annotation");
       }
-      if (!calendar && kind != T_INSTANT && kind != T_TIME && kind != T_ZONE_ID &&
-          !iso_identifier(part + 5, "iso8601")) {
-        if (month_day || !iso_identifier(part + 5, "gregory")) {
+      if (!calendar && kind != T_INSTANT && kind != T_TIME && kind != T_ZONE_ID) {
+        t.calendar = calendar_identifier(part + 5);
+        if (t.calendar < 0 || (month_day && t.calendar != CAL_ISO)) {
           temporal_range("unsupported calendar");
         }
-        t.gregory = 1;
       }
       calendar = 1;
       critical_calendar = critical;
@@ -513,7 +532,7 @@ static IsoTime iso_parse(const char *p, int kind, Value options) {
     t = iso_utc(t);
   }
   if (kind == T_MONTH_DAY) {
-    if (t.gregory) {
+    if (t.calendar) {
       iso_validate(t.date);
     }
     t.date.year = 1972;

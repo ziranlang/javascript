@@ -158,8 +158,11 @@ one of a fixed length; browsers refuse the first.
 
 ## Temporal
 
-`ziran/javascript/temporal` is the `Temporal` namespace over the ISO 8601 calendar,
-UTC, fixed offsets and named IANA zones. A program that uses `Temporal` or `toTemporalInstant` links it
+`ziran/javascript/temporal` implements Temporal with ISO 8601, Gregorian,
+Buddhist, Republic of China and Japanese calendars, UTC, fixed offsets and named
+IANA zones. These calendars share the month and leap-day rules in `time/gregorian.h`.
+The adapter converts year fields and eras using the [TC39 calendar tables](https://tc39.es/proposal-intl-era-monthcode/).
+Constructors and annotated strings use ISO coordinates. A program that uses `Temporal` or `toTemporalInstant` links it
 by itself. Its arithmetic was the runner's own (BSD-3-Clause). `temporal_span.h` holds
 exact nanosecond totals as days and a rest, `temporal_iso.h` the text forms and options,
 `temporal_duration.h` durations. `temporal_zone.h` resolves gaps, folds and offset changes using the time module's TZif reader. Unknown zones raise a RangeError.

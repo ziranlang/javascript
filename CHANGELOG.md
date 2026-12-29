@@ -4,7 +4,7 @@
 - String searches reject positions that convert to BigInt and ignore extra arguments. Padding skips filler conversion when the text is already long enough.
 - Deferred imports resolve computed paths and expose live bindings on demand. Built-in methods reuse private property descriptors.
 - Import date-fns, Day.js and Luxon for calendar arithmetic, intervals, durations, parsing, formatting and time zone queries.
-- The global Temporal property is writable, configurable and non-enumerable. Temporal.Now preserves the system time zone name. Temporal preserves named time zone aliases, compares equivalent zones and rounds calendar differences across daylight saving transitions and rejects ambiguous times without a T prefix. Dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
+- The global Temporal property is writable, configurable and non-enumerable. Temporal.Now preserves the system time zone name. Temporal preserves named time zone aliases, compares equivalent zones and rounds calendar differences across daylight saving transitions and rejects ambiguous times without a T prefix. Dates support Gregorian, Buddhist, Republic of China and Japanese eras and use Intl locale options. English day periods start morning at midnight.
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
 - `RegExp` exposes captures and surrounding text from the last successful match in its realm. `RegExp.compile()` replaces the pattern and resets `lastIndex` on ordinary instances from its own realm. Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
 - `localeCompare`, `Intl.Collator` and formatting without a named language say when the computer has no language data.
@@ -53,8 +53,7 @@
 - Own legacy object accessor definition and lookup in the portable Object adapter.
 - `JSON.stringify` raises an error for bytes that are not text instead of writing other characters.
 - Build Reflect argument lists faster and preserve receivers and property keys.
-- Proxy revocation also affects `Array.isArray` and releases the proxy reference.
-- Proxy traps, invariants and revocation share descriptor checks with Reflect.
+- Proxy traps, invariants and revocation share descriptor checks with Reflect. Revocation affects `Array.isArray` and releases the proxy reference.
 - JSON supports revivers with source context, replacers, raw JSON and UTF-16 quoting.
 - Seed `Math.random` on first use. Other Math methods need no host entropy.
 - Install `Object.fromEntries`, `Object.hasOwn` and `Object.is` once per realm.

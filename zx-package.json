@@ -5,7 +5,7 @@
   "description": "Portable ECMAScript compatibility policy for ZX programs.",
   "dependencies": {
     "ziran/math": "5d37532acb82e5f65d76a2d95e5fe374ab8d5e35",
-    "ziran/json": "edbe5b627e394367da2a94c7f28cf7ac5b5d1bd9",
+    "ziran/json": "a34ca9110884e32bae8a89741066c9b5d1d0d68f",
     "ziran/time": "e693153b6c90eba7c059a03d75d999e2f26265d8",
     "ziran/bytes": "c4f58ca2c8ae17dc8f2f0b802d8868a25685c79c"
   },

@@ -5,7 +5,7 @@
 - Import date-fns, Day.js and Luxon for calendar arithmetic, intervals, durations, parsing, formatting and time zone queries.
 - The global Temporal property is writable, configurable and non-enumerable. Temporal.Now preserves the system time zone name. Temporal preserves named time zone aliases, compares equivalent zones and rounds calendar differences across daylight saving transitions and rejects ambiguous times without a T prefix. Dates accept Gregorian eras and use Intl locale options. English day periods start morning at midnight.
 - Typed arrays preserve iterated values and view offsets. Library constructors honor the new target’s realm.
-- Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
+- `RegExp.compile()` replaces the pattern and resets `lastIndex`. Lookbehinds of any length work and run from right to left, so their groups hold what they hold in Node. A pattern the engine refuses is a SyntaxError.
 - `localeCompare`, `Intl.Collator` and formatting without a named language say when the computer has no language data.
 - `toLocaleString`, `toLocaleDateString` and `toLocaleTimeString` of a date take every language and option. On a computer without language data they are English, in the right time zone.
 - `console.log` writes classes, dates, patterns, errors, typed arrays, weak collections, promises and circular references on separate output streams.

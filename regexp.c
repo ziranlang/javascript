@@ -505,6 +505,31 @@ static Value create(Value input, Value flags, Value target, int called) {
   return regexp_with(state_for(source, mode), prototype);
 }
 
+/* Annex B.2.4.1 uses the pattern's internal slots, never Symbol.match or
+ * the public source and flags getters. State is shared by literals and the
+ * pattern cache, so replace this receiver's state without editing it. */
+static Value regexp_compile(Value unused, Value args) {
+  (void)unused;
+  Value pattern = receiver(args);
+  if (zxv_same(regexp_state(pattern), none())) {
+    type_error("RegExp.prototype.compile requires a RegExp");
+  }
+  Value input = zx_get(args, 1), flags = zx_get(args, 2);
+  Value state = regexp_state(input);
+  if (!zxv_same(state, none())) {
+    if (!zxv_same(flags, none())) {
+      type_error("Cannot supply flags when compiling a RegExp");
+    }
+  } else {
+    Value source = zxv_same(input, none()) ? zx("") : to_text(input);
+    int mode = zxv_same(flags, none()) ? 0 : parse_flags(to_text(flags));
+    state = state_for(source, mode);
+  }
+  zxv_state_set(pattern, state_key, class_name, state);
+  rx_put(pattern, "lastIndex", zx(0));
+  return pattern;
+}
+
 /* `new RegExp(...)` where the compiler knows the constructor. */
 static Value newRegExp(Value args) {
   return create(zx_get(args, 0), zx_get(args, 1), regexp_constructor, 0);
@@ -682,7 +707,8 @@ enum {
   HAS_SEARCH = 128,
   HAS_SPLIT = 256,
   HAS_CONSTRUCTOR = 512,
-  HAS_TEXT = 1024
+  HAS_TEXT = 1024,
+  HAS_COMPILE = 2048
 };
 
 static int first_time(int part) {
@@ -821,6 +847,10 @@ static void installGroups(void) {
 static void installTranslator(void) {
   syntax_error = ENGINE_SYNTAX_ERROR;
   make_state = zxv_callback(new_state);
+  if (first_time(HAS_COMPILE)) {
+    define_value(zx("compile"),
+                 zxv_bind_receiver(regexp_compile, none(), zx("compile"), zx(2)));
+  }
 }
 
 static void installConstructor(void) {

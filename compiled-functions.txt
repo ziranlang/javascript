@@ -1,0 +1,19 @@
+# ziran-compiled-functions-v1
+# Written by tools/compiled-functions.py
+json.c	parseSafe
+json.c	put_whole
+json.c	tree_stringify
+json.c	zx_json_byte_skip
+json.c	zx_json_bytes
+json.c	zx_json_read
+json.c	zx_json_read_bytes
+json.c	zx_json_read_callback
+json.c	zx_json_read_defaults
+json.c	zx_json_read_string
+json.c	zx_json_same_bytes
+json.c	zx_json_text_run
+json_tree.h	tree_document
+json_tree.h	tree_quote
+json_tree.h	zx_json_tree_room
+operands.c	__c_math_result
+operands.c	fmod

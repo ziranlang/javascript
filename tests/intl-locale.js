@@ -36,6 +36,19 @@ check(
 );
 check(new Intl.Locale("th").getCalendars()[0] === "buddhist", "likely region");
 check(new Intl.Locale("de").getCollations().includes("phonebk"), "German collation");
+check(new Intl.Locale("ar-Arab").getCollations().includes("compat"), "Arabic script");
+check(
+  !new Intl.Locale("ar-Latn-EG").getCollations().includes("compat"),
+  "Latin script"
+);
+check(
+  !new Intl.Locale("de-Cyrl").getCollations().includes("phonebk"),
+  "Cyrillic script"
+);
+check(
+  new Intl.Locale("zh-Hant").getCollations().includes("zhuyin"),
+  "Traditional Chinese"
+);
 let rejected = 0;
 try {
   gb.getWeekInfo.call({});

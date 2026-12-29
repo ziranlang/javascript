@@ -70,6 +70,32 @@ static Value locale_region(Value tag) {
   return absent(region) ? zx("001") : region;
 }
 
+static Value locale_script(Value tag) {
+  Value script = zxv_locale(DATA_PART, zx_list(tag, PART_SCRIPT));
+  if (absent(script)) {
+    Value likely = zxv_locale(DATA_LIKELY, zx_list(tag, 1));
+    if (!absent(likely)) {
+      script = zxv_locale(DATA_PART, zx_list(likely, PART_SCRIPT));
+    }
+  }
+  return script;
+}
+
+static const char *locale_collations(Value tag, Value language) {
+  Value base = zxv_locale(DATA_AVAILABLE, zx_list(tag, COLLATION_LOCALES));
+  if (absent(base) || named(language, "und")) {
+    return NULL;
+  }
+  /* Lookup can drop a script subtag. Keep a matching script's tailoring,
+   * but don't apply the language's default tailoring to another script. */
+  Value script = zxv_locale(DATA_PART, zx_list(tag, PART_SCRIPT));
+  if (!absent(script) && !zx_equal(script, locale_script(base))) {
+    return locale_group(collation_groups, zx_join(language, "-", script));
+  }
+  const char *names = locale_group(collation_groups, base);
+  return names ? names : locale_group(collation_groups, language);
+}
+
 static Value locale_info(Value context, Value call) {
   int method = (int)zx_number(context);
   Value tag = locale_tag(argument(call, 0), info_names[method]);
@@ -89,14 +115,7 @@ static Value locale_info(Value context, Value call) {
     return zones ? zxv_split(zx(zones), zx(" ")) : zx_array();
   }
   if (method == INFO_TEXT) {
-    Value script = zxv_locale(DATA_PART, zx_list(tag, PART_SCRIPT));
-    if (absent(script)) {
-      Value likely = zxv_locale(DATA_LIKELY, zx_list(tag, 1));
-      if (!absent(likely)) {
-        script = zxv_locale(DATA_PART, zx_list(likely, PART_SCRIPT));
-      }
-    }
-    const char *direction = locale_group(script_groups, script);
+    const char *direction = locale_group(script_groups, locale_script(tag));
     return zx_props("direction", direction ? zx(direction) : zx_undefined());
   }
   Value language = zxv_locale(DATA_PART, zx_list(tag, PART_LANGUAGE));
@@ -108,13 +127,8 @@ static Value locale_info(Value context, Value call) {
     return zx_list(zx_get(zxv_locale(DATA_DEFAULTS, zx_list(base)), 1));
   }
   if (method == INFO_COLLATION) {
-    Value base = zxv_locale(DATA_AVAILABLE, zx_list(tag, COLLATION_LOCALES));
-    const char *names = locale_group(collation_groups, base);
-    if (!names && !absent(base)) {
-      names = locale_group(collation_groups,
-                           zxv_locale(DATA_PART, zx_list(base, PART_LANGUAGE)));
-    }
-    return zxv_split(zx(names && !named(language, "und") ? names : "emoji eor"),
+    const char *names = locale_collations(tag, language);
+    return zxv_split(zx(names ? names : locale_group(collation_groups, zx("root"))),
                      zx(" "));
   }
   Value region = locale_region(tag), override = subdivision(tag, "rg");

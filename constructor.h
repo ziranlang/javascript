@@ -1,5 +1,5 @@
 /* A constructor that receives its new target, over the engine's delegating
- * objects. Property operations go to an ordinary record, which holds length,
+ * objects. Property operations go to a callable record, which holds length,
  * name, prototype and the static methods. Include engine.h first. */
 enum { KIND_CALLABLE = 1, KIND_CONSTRUCTIBLE = 2 };
 
@@ -33,6 +33,14 @@ static Value constructor_value_type(Value unused, Value args) {
   return zx(ZXV_FUNCTION);
 }
 
+/* Bind a constructible intrinsic to get a fresh function without an own
+ * prototype. Give the host the actual record, including fixed descriptors,
+ * so integrity checks use the very same properties as the forwarding methods.
+ * Calls and construction always go through the adapter methods below. */
+static Value constructor_record(void) {
+  return zxv_call3(ENGINE_BIND, ENGINE_OBJECT, zx_undefined(), zx_array());
+}
+
 /* CALL and CONSTRUCT run as f(context, [record, arguments, new target]). */
 static Value constructor_new(Value record, Value context, Value (*call)(Value, Value),
                              Value (*construct)(Value, Value)) {
@@ -51,5 +59,5 @@ static Value constructor_new(Value record, Value context, Value (*call)(Value, V
               zxv_bind_method(call, context), zxv_bind_method(construct, context),
               zxv_bind_method(constructor_value_type, none));
   return zxv_invoke(ENGINE_EXOTIC_NEW, methods, record,
-                    zx(KIND_CALLABLE | KIND_CONSTRUCTIBLE), zx_undefined());
+                    zx(KIND_CALLABLE | KIND_CONSTRUCTIBLE), record);
 }

@@ -536,12 +536,13 @@ static void installDate(void) {
                                     zx("[Symbol.toPrimitive]"), zx(1));
   zxv_define_property(date_prototype, primitive_key,
                       zx_props("value", convert, "configurable", 1));
-  Value record = zx_object(), none = zx_undefined();
+  Value record = constructor_record(), none = zx_undefined();
   Value now = zxv_bind_method(date_now, none);
   zxv_call2(engine_set_prototype, record, zxv_call1(engine_prototype, now));
   zxv_define_property(record, zx("length"), zx_props("value", 7, "configurable", 1));
   zxv_define_property(record, zx("name"), zx_props("value", "Date", "configurable", 1));
-  zxv_define_property(record, zx("prototype"), zx_props("value", date_prototype));
+  zxv_define_property(record, zx("prototype"),
+                      zx_props("value", date_prototype, "writable", 0));
   define_method(record, "now", 0, now);
   define_method(record, "parse", 1, zxv_bind_method(date_parse, none));
   define_method(record, "UTC", 7, zxv_bind_method(date_utc, none));

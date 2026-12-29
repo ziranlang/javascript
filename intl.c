@@ -999,7 +999,7 @@ static void class_members(Value proto, int kind) {
 }
 
 static Value new_class(Value proto, int kind) {
-  Value record = zx_object(), none = zx_undefined();
+  Value record = constructor_record(), none = zx_undefined();
   const char *name = class_names[kind] + strlen("Intl.");
   zxv_call2(engine_set_prototype, record,
             zxv_call1(engine_prototype, zxv_bind_method(canonical_list, none)));
@@ -1010,7 +1010,7 @@ static Value new_class(Value proto, int kind) {
                                                   : 0,
                                "configurable", 1));
   zxv_define_property(record, zx("name"), zx_props("value", name, "configurable", 1));
-  zxv_define_property(record, zx("prototype"), zx_props("value", proto));
+  zxv_define_property(record, zx("prototype"), zx_props("value", proto, "writable", 0));
   if (kind != I_LOCALE) {
     int service = kind == I_COLLATOR ? COLLATION_LOCALES
                   : kind == I_PLURAL ? PLURAL_LOCALES

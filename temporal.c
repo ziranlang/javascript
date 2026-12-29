@@ -1747,13 +1747,13 @@ static Value temporal_class(Value proto, int kind) {
                                         "fromEpochMilliseconds"};
   static const int lengths[] = {3, 0, 3, 2, 2, 1, 2, 0};
   const char *name = temporal_names[kind] + strlen("Temporal.");
-  Value record = zx_object(), none = zx_undefined();
+  Value record = constructor_record(), none = zx_undefined();
   zxv_call2(engine_set_prototype, record,
             zxv_call1(engine_prototype, zxv_bind_method(temporal_now, none)));
   zxv_define_property(record, zx("length"),
                       zx_props("value", lengths[kind], "configurable", 1));
   zxv_define_property(record, zx("name"), zx_props("value", name, "configurable", 1));
-  zxv_define_property(record, zx("prototype"), zx_props("value", proto));
+  zxv_define_property(record, zx("prototype"), zx_props("value", proto, "writable", 0));
   int count = kind == T_INSTANT ? 4 : kind == T_MONTH_DAY ? 1 : 2;
   for (int i = 0; i < count; i++) {
     Value context = zx_list(kind, statics[i]);

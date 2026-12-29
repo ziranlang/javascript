@@ -972,12 +972,13 @@ static void installConstructor(void) {
     return;
   }
   engine_install();
-  Value record = zx_object(), escape = zxv_bind_method(regexp_escape, none());
+  Value record = constructor_record(), escape = zxv_bind_method(regexp_escape, none());
   zxv_call2(engine_set_prototype, record, zxv_call1(engine_prototype, escape));
   zxv_define_property(record, zx("length"), zx_props("value", 2, "configurable", 1));
   zxv_define_property(record, zx("name"),
                       zx_props("value", class_name, "configurable", 1));
-  zxv_define_property(record, zx("prototype"), zx_props("value", regexp_prototype));
+  zxv_define_property(record, zx("prototype"),
+                      zx_props("value", regexp_prototype, "writable", 0));
   define_method(record, "escape", 1, escape);
   species_key = WELL_KNOWN("species");
   define_getter(

@@ -469,7 +469,7 @@ static void installProxy(void) {
       zxv_bind_method(proxy_construct, none), zxv_bind_method(proxy_value_type, none));
   /* The record takes Function.prototype as its parent and no prototype
    * property, as ProxyConstructor has none. */
-  Value record = zx_object();
+  Value record = constructor_record();
   Value method = zxv_bind_method(revocable, none);
   zxv_call2(engine_set_prototype, record, zxv_call1(engine_prototype, method));
   zxv_define_property(record, zx("length"), zx_props("value", 2, "configurable", 1));

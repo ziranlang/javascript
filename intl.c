@@ -497,11 +497,12 @@ static Value locale_format(Value tag, Value options) {
   KEY("kn", absent(numeric) ? numeric : zx(zx_truth(numeric) ? "true" : "false"))
   KEY("nu", type_option(options, "numberingSystem"))
 #undef KEY
+  Value original = tag;
   tag = zxv_locale(DATA_TAG, zx_list(tag, given[0], given[1], given[2], keys));
   if (absent(tag)) {
     locale_error();
   }
-  return tag;
+  return preserve_keyword_types(tag, original, keys);
 }
 
 static Value new_format(int kind, Value locales, Value options) {
@@ -889,7 +890,8 @@ static Value locale_method(Value context, Value call) {
     return tag;
   }
   Value likely = zxv_locale(DATA_LIKELY, zx_list(tag, method - 1));
-  return instance(I_LOCALE, absent(likely) ? tag : likely);
+  return instance(
+      I_LOCALE, absent(likely) ? tag : preserve_keyword_types(likely, tag, zx_array()));
 }
 
 #include "locale_info.h"

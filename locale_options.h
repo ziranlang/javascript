@@ -130,6 +130,61 @@ static void locale_error(void) {
   range_error(zx("Incorrect locale information provided"));
 }
 
+/* ICU's legacy locale IDs encode a bare Unicode key as "yes". Only a
+ * boolean key aliases that literal to true. Read the actual BCP 47 type,
+ * stopping at the next key, singleton or private-use sequence. */
+static Value unicode_keyword(Value tag, Value key) {
+  Value fields = zxv_split(tag, zx("-"));
+  int unicode = 0, count = zx_length(fields);
+  for (int i = 1; i < count; i++) {
+    Value field = zx_get(fields, i);
+    if (zx_length(field) == 1) {
+      if (named(field, "x")) {
+        break;
+      }
+      unicode = named(field, "u");
+    } else if (unicode && zx_equal(field, key)) {
+      Value result = zx("");
+      for (int j = i + 1; j < count && zx_length(zx_get(fields, j)) > 2; j++) {
+        result =
+            j == i + 1 ? zx_get(fields, j) : zx_join(result, "-", zx_get(fields, j));
+      }
+      return result;
+    }
+  }
+  return zx_undefined();
+}
+
+static Value preserve_keyword_types(Value tag, Value input, Value options) {
+  if (zxv_find(tag, zx("-u-"), 0) < 0) {
+    return tag;
+  }
+  Value fields = zxv_split(tag, zx("-"));
+  int unicode = 0, count = zx_length(fields);
+  for (int i = 1; i < count; i++) {
+    Value field = zx_get(fields, i);
+    if (zx_length(field) == 1) {
+      if (named(field, "x")) {
+        break;
+      }
+      unicode = named(field, "u");
+    } else if (unicode && listed(field, "ca co fw nu") &&
+               (i + 1 == count || zx_length(zx_get(fields, i + 1)) <= 2)) {
+      Value requested = unicode_keyword(input, field);
+      for (int j = 0; j < zx_length(options); j += 2) {
+        if (zx_equal(zx_get(options, j), field)) {
+          requested = zx_get(options, j + 1);
+          break;
+        }
+      }
+      if (named(requested, "yes")) {
+        zx_set(fields, i, zxv_concat(field, zx("-yes")));
+      }
+    }
+  }
+  return zxv_join_items(fields, zx("-"));
+}
+
 static Value canonical_tag(Value value) {
   if (!zxv_is_string(value) && !object(value)) {
     type_error("Incorrect locale information provided");
@@ -138,7 +193,10 @@ static Value canonical_tag(Value value) {
   if (absent(tag) || !zx_length(text)) {
     locale_error();
   }
-  return tag;
+  if (zxv_find(tag, zx("-u-"), 0) < 0) {
+    return tag;
+  }
+  return preserve_keyword_types(tag, zx_method(text, "toLowerCase"), zx_array());
 }
 
 /* CanonicalizeLocaleList. An Intl.Locale converts to its tag. */

@@ -29,7 +29,7 @@ static const char *locale_group(const LocaleGroup *groups, Value key) {
 }
 
 static Value locale_keyword(Value tag, const char *key) {
-  Value value = zxv_locale(DATA_PART, zx_list(tag, key));
+  Value value = unicode_keyword(tag, zx(key));
   return named(value, "true") ? zx("") : value;
 }
 

@@ -39,8 +39,7 @@
 - `Object.prototype`'s methods are a C module, kept only where a program can reach them.
 - Supply `Intl`, `toLocaleString` of numbers, `localeCompare` and `normalize`, with every number and date option.
 - Methods of numbers, strings and arrays take other operands, such as objects or `null`, in C modules, linked only when needed.
-- Array methods on subclasses, proxies and array-like objects follow ECMAScript in a C module. `"x".toLocaleString()` works again.
-- Typed array methods on subclasses and with operands to convert do too.
+- Array methods support proxies and array-like objects. Arrays and typed arrays support subclasses and coercion. Array indices and lengths reject objects that convert to BigInt. `"x".toLocaleString()` works again.
 - `Function.prototype.call`, `apply`, `bind` and `toString` are a C module, linked only into programs that can reach them.
 - Short decimal texts become numbers many times faster.
 - The operators' rules for objects, strings, BigInts and symbols are a C module, linked only when a program can need it.

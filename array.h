@@ -3,6 +3,7 @@
 #include <zx.h>
 
 #include "common.h"
+#include "number.h"
 
 #define LAST_INDEX 9007199254740991.0
 
@@ -19,7 +20,8 @@ static Value to_list(Value receiver) {
 }
 
 static double integer(Value value) {
-  double number = missing(value) ? 0 : zx_number(value);
+  double number = zxv_is_number(value) ? zx_number(value)
+                                       : to_number(value, WELL_KNOWN("toPrimitive"));
   return number != number ? 0 : trunc(number);
 }
 

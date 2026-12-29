@@ -4,6 +4,7 @@
 #include <zx.h>
 
 #include "common.h"
+#include "number.h"
 
 /* An omitted position stays omitted. */
 static Value to_position(Value value) {
@@ -11,7 +12,7 @@ static Value to_position(Value value) {
   if (type == ZXV_NUMBER || type == ZXV_UNDEFINED) {
     return value;
   }
-  return zx(zx_number(value));
+  return zx(to_number(value, WELL_KNOWN("toPrimitive")));
 }
 
 /* The arguments are a fresh array, so positions are converted in their place. */
@@ -29,9 +30,9 @@ static Value numberOperands(Value receiver, Value args, Value method) {
 
 static Value textOperand(Value receiver, Value args, Value method) {
   receiver = to_text(receiver);
-  zx_set(args, 0, to_text(zx_get(args, 0)));
-  positions(args, 1);
-  return zxv_call_this(method, receiver, args);
+  Value search = to_text(zx_get(args, 0));
+  return zxv_call_this(method, receiver,
+                       zx_list(search, to_position(zx_get(args, 1))));
 }
 
 /* A search for a part refuses a pattern, which would never be found as text. */

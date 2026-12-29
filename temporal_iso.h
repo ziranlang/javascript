@@ -3,8 +3,6 @@
  * is independent of the machine's clock, time_t width and process time zone. */
 #include "../time/gregorian.h"
 
-enum { TEXT_LIMIT = 1024 };
-
 static int date_digits(const char **p, int count) {
   int value = 0;
   while (count--) {
@@ -15,11 +13,6 @@ static int date_digits(const char **p, int count) {
   }
   return value;
 }
-
-#define NS_SECOND INT64_C(1000000000)
-#define NS_MINUTE (60 * NS_SECOND)
-#define NS_HOUR (60 * NS_MINUTE)
-#define NS_DAY (24 * NS_HOUR)
 
 #include "temporal_span.h"
 
@@ -33,30 +26,6 @@ typedef struct {
   int offset, utc, gregory, region;
   Value zone;
 } IsoTime;
-
-static void temporal_range(const char *message) {
-  zxv_throw(zxv_range_error(zx(message)));
-}
-
-static const char *temporal_ascii(Value value, char *text, unsigned capacity) {
-  if (!zxv_is_string(value)) {
-    type_error("Temporal requires a string");
-  }
-  unsigned length = (unsigned)zx_length(value);
-  if (length >= capacity || length >= TEXT_LIMIT) {
-    temporal_range("Temporal input too long");
-  }
-  unsigned short units[TEXT_LIMIT];
-  zxv_unit_data(value, units, length);
-  for (unsigned i = 0; i < length; i++) {
-    if (!units[i] || units[i] > 127) {
-      temporal_range("invalid ISO character");
-    }
-    text[i] = (char)units[i];
-  }
-  text[length] = 0;
-  return text;
-}
 
 /* An options argument is undefined or an object. */
 static void temporal_options(Value options) {
@@ -233,8 +202,6 @@ static IsoTime iso_instant(Value ns) {
   return iso_utc(t);
 }
 
-static int64_t iso_fraction(const char **);
-
 /* An offset in a timestamp can include fractional seconds. A fixed-offset
  * zone identifier, in contrast, has at most minute precision. */
 static int64_t iso_offset_ns(const char **text, int allow_seconds) {
@@ -293,27 +260,6 @@ static void iso_offset_text(char *s, int offset) {
   if (offset % 60) {
     snprintf(s + 6, 10, ":%02d", abs(offset) % 60);
   }
-}
-
-static int64_t iso_fraction(const char **p) {
-  int64_t fraction = 0;
-  if (**p == '.' || **p == ',') {
-    (*p)++;
-    int digits = 0;
-    while (**p >= '0' && **p <= '9') {
-      if (++digits > 9) {
-        temporal_range("more than nine fractional digits");
-      }
-      fraction = fraction * 10 + *(*p)++ - '0';
-    }
-    if (!digits) {
-      temporal_range("missing fractional digits");
-    }
-    while (digits++ < 9) {
-      fraction *= 10;
-    }
-  }
-  return fraction;
 }
 
 static int64_t iso_clock(const char **text) {

@@ -1,3 +1,8 @@
+#define NS_SECOND INT64_C(1000000000)
+#define NS_MINUTE (60 * NS_SECOND)
+#define NS_HOUR (60 * NS_MINUTE)
+#define NS_DAY (24 * NS_HOUR)
+
 /* Exact nanosecond totals beyond 64 bits: whole days, and nanoseconds of the
  * same sign that make up less than a day. */
 typedef struct {
@@ -129,4 +134,177 @@ static const char *span_text(Span a, char text[48]) {
   snprintf(text, 48, "%s%llu%09llu", parts.sign < 0 ? "-" : "",
            (unsigned long long)parts.quotient.low, (unsigned long long)parts.remainder);
   return text;
+}
+
+/* Temporal and Intl.DurationFormat use the same duration record, property
+ * order and exact bound on the total number of nanoseconds. */
+typedef struct {
+  double fields[10];
+} TemporalDuration;
+
+static const char *const duration_fields[] = {
+    "years",   "months",  "weeks",        "days",         "hours",
+    "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"};
+static const int64_t temporal_sizes[] = {
+    0, 0, 7 * NS_DAY, NS_DAY, NS_HOUR, NS_MINUTE, NS_SECOND, 1000000, 1000, 1};
+
+static int duration_sign(const TemporalDuration *d) {
+  for (int i = 0; i < 10; i++) {
+    if (d->fields[i]) {
+      return d->fields[i] < 0 ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/* Every field is an integer. A nanosecond count can pass 2^63, so each field
+ * splits into days and the rest before the sum. */
+static Span duration_ns(const TemporalDuration *d, int first) {
+  Span total = {0, 0};
+  for (int i = first; i < 10; i++) {
+    total = span_add(total, span_from(d->fields[i], temporal_sizes[i]));
+  }
+  return total;
+}
+
+static void duration_validate(const TemporalDuration *d) {
+  int sign = duration_sign(d);
+  for (int i = 0; i < 10; i++) {
+    double x = d->fields[i];
+    if (!isfinite(x) || x != trunc(x) || x * sign < 0 ||
+        (i < 3 && fabs(x) >= 4294967296.0) ||
+        (i > 2 &&
+         fabs(x) >= 9007199254740992.0 * (NS_SECOND / (double)temporal_sizes[i]))) {
+      range_error(zx("invalid duration component"));
+    }
+  }
+  /* The exclusive upper bound is 2^53 seconds, including subsecond fields. */
+  int64_t seconds = INT64_C(1) << 53;
+  Span limit = {seconds / 86400, seconds % 86400 * NS_SECOND};
+  if (span_compare(span_magnitude(duration_ns(d, 3)), limit) >= 0) {
+    range_error(zx("duration exceeds the supported time range"));
+  }
+}
+
+static TemporalDuration duration_fields_from(Value value, TemporalDuration d) {
+  if (!object(value)) {
+    type_error("expected a duration property bag");
+  }
+  /* ToTemporalPartialDurationRecord gets properties in alphabetical order. */
+  static const int order[] = {3, 4, 8, 7, 5, 1, 9, 6, 2, 0};
+  int supplied = 0;
+  for (int j = 0; j < 10; j++) {
+    int i = order[j];
+    Value v = zx_get(value, duration_fields[i]);
+    if (!absent(v)) {
+      d.fields[i] = to_number(v, primitive_key) + 0.0;
+      if (!isfinite(d.fields[i]) || trunc(d.fields[i]) != d.fields[i]) {
+        range_error(zx("expected an integral duration field"));
+      }
+      supplied = 1;
+    }
+  }
+  if (!supplied) {
+    type_error("duration fields are required");
+  }
+  duration_validate(&d);
+  return d;
+}
+
+enum { TEXT_LIMIT = 1024 };
+
+static void temporal_range(const char *message) {
+  zxv_throw(zxv_range_error(zx(message)));
+}
+
+static const char *temporal_ascii(Value value, char *text, unsigned capacity) {
+  if (!zxv_is_string(value)) {
+    type_error("Temporal requires a string");
+  }
+  unsigned length = (unsigned)zx_length(value);
+  if (length >= capacity || length >= TEXT_LIMIT) {
+    temporal_range("Temporal input too long");
+  }
+  unsigned short units[TEXT_LIMIT];
+  zxv_unit_data(value, units, length);
+  for (unsigned i = 0; i < length; i++) {
+    if (!units[i] || units[i] > 127) {
+      temporal_range("invalid ISO character");
+    }
+    text[i] = (char)units[i];
+  }
+  text[length] = 0;
+  return text;
+}
+
+static int64_t iso_fraction(const char **p) {
+  int64_t fraction = 0;
+  if (**p == '.' || **p == ',') {
+    (*p)++;
+    int digits = 0;
+    while (**p >= '0' && **p <= '9') {
+      if (++digits > 9) {
+        temporal_range("more than nine fractional digits");
+      }
+      fraction = fraction * 10 + *(*p)++ - '0';
+    }
+    if (!digits) {
+      temporal_range("missing fractional digits");
+    }
+    while (digits++ < 9) {
+      fraction *= 10;
+    }
+  }
+  return fraction;
+}
+
+static TemporalDuration duration_parse(const char *p) {
+  TemporalDuration d = {0};
+  int sign = *p == '-' ? -1 : 1;
+  if (*p == '-' || *p == '+') {
+    p++;
+  }
+  if (*p != 'P' && *p != 'p') {
+    temporal_range("expected an ISO duration");
+  }
+  p++;
+  int time = 0, last = -1;
+  while (*p) {
+    if (!time && (*p == 'T' || *p == 't')) {
+      time = 1;
+      p++;
+    }
+    if (*p < '0' || *p > '9') {
+      temporal_range("invalid ISO duration");
+    }
+    double value = 0;
+    do {
+      value = value * 10 + (*p++ - '0');
+    } while (*p >= '0' && *p <= '9');
+    int fractional = *p == '.' || *p == ',';
+    int64_t fraction = iso_fraction(&p);
+    const char *letters = time ? "HMS" : "YMWD";
+    const char *unit =
+        *p ? strchr(letters, *p >= 'a' && *p <= 'z' ? *p - 'a' + 'A' : *p) : NULL;
+    if (!unit || (fractional && (!time || p[1]))) {
+      temporal_range("invalid duration unit");
+    }
+    int index = (int)(unit - letters) + (time ? 4 : 0);
+    if (index <= last) {
+      temporal_range("duration fields out of order");
+    }
+    d.fields[index] = value ? sign * value : 0;
+    int64_t nanos = fraction * (temporal_sizes[index] / NS_SECOND);
+    for (int i = index + 1; nanos && i < 10; i++) {
+      d.fields[i] = sign * (nanos / temporal_sizes[i]);
+      nanos %= temporal_sizes[i];
+    }
+    last = index;
+    p++;
+  }
+  if (last < 0) {
+    temporal_range("empty ISO duration");
+  }
+  duration_validate(&d);
+  return d;
 }

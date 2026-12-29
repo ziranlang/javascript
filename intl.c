@@ -1,6 +1,7 @@
 /* ECMA-402: the Intl object, its classes and their messages. The engine
  * supplies locale data only; a host with an Intl object of its own keeps it. */
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,11 +14,13 @@
 #include "locale_number.h"
 #include "locale_text.h"
 #include "locale_date.h"
+#include "temporal_span.h"
 
 enum {
   I_COLLATOR,
   I_DATE,
   I_NAMES,
+  I_DURATION,
   I_LIST,
   I_LOCALE,
   I_NUMBER,
@@ -30,17 +33,11 @@ enum {
   I_KINDS
 };
 
-static const char *const class_names[] = {"Intl.Collator",
-                                          "Intl.DateTimeFormat",
-                                          "Intl.DisplayNames",
-                                          "Intl.ListFormat",
-                                          "Intl.Locale",
-                                          "Intl.NumberFormat",
-                                          "Intl.PluralRules",
-                                          "Intl.RelativeTimeFormat",
-                                          "Intl.Segmenter",
-                                          "Intl.Segments",
-                                          "Segmenter String Iterator"};
+static const char *const class_names[] = {
+    "Intl.Collator",       "Intl.DateTimeFormat", "Intl.DisplayNames",
+    "Intl.DurationFormat", "Intl.ListFormat",     "Intl.Locale",
+    "Intl.NumberFormat",   "Intl.PluralRules",    "Intl.RelativeTimeFormat",
+    "Intl.Segmenter",      "Intl.Segments",       "Segmenter String Iterator"};
 
 /* The key only this module holds, and the engine's operations. */
 static Value state_key, state_set, state_get, intl_object, prototypes, iterator_key;
@@ -212,6 +209,215 @@ static Value relative_format(Value locales, Value options) {
                  word_index(style, "long short narrow"), named(numeric, "auto"));
 }
 
+/* DurationFormat keeps the calendar units separate and groups the adjacent
+ * numeric time fields into one element of the locale's unit list. */
+static const char *const duration_unit[] = {
+    "year",   "month",  "week",        "day",         "hour",
+    "minute", "second", "millisecond", "microsecond", "nanosecond"};
+
+static int duration_numeric(Value style) {
+  return named(style, "numeric") || named(style, "2-digit");
+}
+
+static Value duration_format(Value locales, Value options) {
+  const char *owner = class_names[I_DURATION];
+  Value requested = canonical_locales(locales);
+  object_options(options);
+  choice_option(options, owner, "localeMatcher", "lookup best fit", NULL);
+  Resolved locale = resolve_locale(requested);
+  Value digits = resolve_key(&locale, "nu", digits_option(options), NULL);
+  Value tag = data_tag(&locale);
+  if (absent(digits)) {
+    digits = zx_get(zxv_locale(DATA_DEFAULTS, zx_list(tag)), 1);
+  }
+  Value style =
+      choice_option(options, owner, "style", "long short narrow digital", "short");
+  int digital = named(style, "digital"), numeric = 0;
+  Value record =
+      zx_props("locale", locale.report, "numberingSystem", digits, "style", style);
+  for (int i = 0; i < 10; i++) {
+    const char *unit = duration_fields[i];
+    const char *allowed = i < 4   ? "long short narrow"
+                          : i < 7 ? "long short narrow numeric 2-digit"
+                                  : "long short narrow numeric";
+    Value width = choice_option(options, owner, unit, allowed, NULL);
+    int always = 1;
+    if (absent(width)) {
+      width = digital   ? zx(i < 4 ? "short" : "numeric")
+              : numeric ? zx("numeric")
+                        : style;
+      always = (digital || numeric) && i >= 4 && i <= 6;
+    }
+    int fractional = i > 6 && duration_numeric(width);
+    char key[32];
+    snprintf(key, sizeof key, "%sDisplay", unit);
+    Value display = choice_option(options, owner, key, "auto always",
+                                  always && !fractional ? "always" : "auto");
+    if ((fractional && named(display, "always")) ||
+        (numeric && !duration_numeric(width))) {
+      range_error(zx("inconsistent duration unit options"));
+    }
+    if (numeric && (i == 5 || i == 6)) {
+      width = zx("2-digit");
+    }
+    zx_set(record, unit, width);
+    zx_set(record, key, display);
+    numeric = duration_numeric(width);
+  }
+  Value precision = option_of(options, "fractionalDigits");
+  if (!absent(precision)) {
+    zx_set(record, "fractionalDigits",
+           number_in(precision, "fractionalDigits", 0, 9, 0));
+  }
+  return zx_list(tag, record, digital ? 1 : word_index(style, "long short narrow"));
+}
+
+/* Get the locale's clock delimiters from its hour-minute-second pattern. */
+static Value clock_separator(Value tag, int minutes) {
+  Value pattern = zxv_locale(DATA_PATTERN, zx_list(tag, "Hms"));
+  int start = -1, quoted = 0;
+  Value separator = zx("");
+  for (int i = 0; i < zx_length(pattern); i++) {
+    int c = (int)zx_char_code(pattern, i);
+    if (c == '\'') {
+      quoted = !quoted;
+    } else if (!quoted && (minutes ? c == 'H' || c == 'k' : c == 'm')) {
+      start = i;
+    } else if (start >= 0) {
+      if (!quoted && c == (minutes ? 'm' : 's')) {
+        return separator;
+      }
+      separator = zxv_concat(separator, zxv_units(pattern, i, 1));
+    }
+  }
+  range_error(zx("missing duration clock separator"));
+  return zx_undefined();
+}
+
+/* Insert the decimal point in the exact nanosecond count. No binary
+ * fraction or unsafe integer is rounded before locale formatting. */
+static Value duration_decimal(Span span, int unit, int negative) {
+  char text[48];
+  span_text(span_magnitude(span), text);
+  int digits = (9 - unit) * 3, point = (int)strlen(text) - digits;
+  Value whole = zxv_string_from_utf8(text, point);
+  Value decimal = zxv_concat(zxv_concat(whole, zx(".")), zx(text + point));
+  return negative ? zxv_concat(zx("-"), decimal) : decimal;
+}
+
+static Value duration_number(Value tag, Value style, int unit, Value amount,
+                             int fractional, Value precision) {
+  char skeleton[SKELETON] = "";
+  if (!duration_numeric(style)) {
+    snprintf(skeleton, sizeof skeleton, "unit/%s unit-width-%s", duration_unit[unit],
+             named(style, "long")     ? "full-name"
+             : named(style, "narrow") ? "narrow"
+                                      : "short");
+  } else if (named(style, "2-digit")) {
+    strcat(skeleton, "integer-width/*00");
+  }
+  if (fractional) {
+    int digits = absent(precision) ? 9 : (int)zx_number(precision);
+    strcat(skeleton, " rounding-mode-down ");
+    if (digits) {
+      strcat(skeleton, ".");
+      repeat(skeleton, absent(precision) ? '#' : '0', digits);
+    } else {
+      strcat(skeleton, "precision-integer");
+    }
+  }
+  return zxv_locale(DATA_NUMBER, zx_list(tag, skeleton, amount));
+}
+
+static Value duration_text(Value context, Value call) {
+  int parts = (int)zx_number(context);
+  Value format = zx_get(
+      state_of(argument(call, 0), I_DURATION, parts ? "formatToParts" : "format"), 1);
+  Value input = argument(call, 1), record = zx_get(format, 1), tag = zx_get(format, 0);
+  char iso[TEXT_LIMIT];
+  TemporalDuration d = zxv_is_string(input)
+                           ? duration_parse(temporal_ascii(input, iso, sizeof iso))
+                           : duration_fields_from(input, (TemporalDuration){0});
+  int negative = duration_sign(&d) < 0;
+  Value styles[10];
+  int show[10], last = 9;
+  for (int i = 0; i < 10; i++) {
+    char key[32];
+    snprintf(key, sizeof key, "%sDisplay", duration_fields[i]);
+    styles[i] = zx_get(record, duration_fields[i]);
+    show[i] = d.fields[i] != 0 || named(zx_get(record, key), "always");
+    if (i > 6 && duration_numeric(styles[i]) && i <= last) {
+      last = i - 1;
+    }
+  }
+  Span fraction = {0, 0};
+  if (last < 9) {
+    fraction = duration_ns(&d, last);
+    show[last] |= span_sign(fraction) != 0;
+  }
+  if (duration_numeric(styles[4]) && show[4] && show[6]) {
+    show[5] = 1;
+  }
+  Value items = zx_array(), groups = zx_array(), group = zx_undefined();
+  Value text = zx(""), precision = zx_get(record, "fractionalDigits");
+  int clock = 0;
+  for (int i = 0; i <= last; i++) {
+    if (!show[i]) {
+      continue;
+    }
+    int numeric = duration_numeric(styles[i]);
+    if (!clock) {
+      group = zx_array();
+      zxv_append(groups, group);
+      text = zx("");
+    } else {
+      Value separator = clock_separator(tag, i == 5);
+      text = zxv_concat(text, separator);
+      zxv_append(group, zx_props("type", "literal", "value", separator));
+    }
+    int combined = i == last && last < 9;
+    double magnitude = fabs(d.fields[i]);
+    Value amount = combined ? duration_decimal(fraction, i, negative)
+                            : zx(negative ? -magnitude : magnitude);
+    negative = 0;
+    Value result = duration_number(tag, styles[i], i, amount, combined, precision);
+    text = zxv_concat(text, plain_text(result));
+    if (parts) {
+      Value unit_parts = text_parts(result, 0, 0, NULL);
+      for (int j = 0; j < zx_length(unit_parts); j++) {
+        Value part = zx_get(unit_parts, j);
+        zx_set(part, "unit", duration_unit[i]);
+        zxv_append(group, part);
+      }
+    }
+    clock = numeric;
+    if (!clock) {
+      zxv_append(items, text);
+    }
+  }
+  if (clock) {
+    zxv_append(items, text);
+  }
+  Value result = zxv_locale(DATA_LIST, zx_list(tag, 2, zx_get(format, 2), items));
+  if (!parts) {
+    return plain_text(result);
+  }
+  Value list = text_parts(result, 0, 0, NULL), out = zx_array();
+  int index = 0;
+  for (int i = 0; i < zx_length(list); i++) {
+    Value part = zx_get(list, i);
+    if (named(zx_get(part, "type"), "element")) {
+      group = zx_get(groups, index++);
+      for (int j = 0; j < zx_length(group); j++) {
+        zxv_append(out, zx_get(group, j));
+      }
+    } else {
+      zxv_append(out, part);
+    }
+  }
+  return out;
+}
+
 static Value plural_format(Value locales, Value options) {
   static const char *const owner = "Intl.PluralRules";
   char skeleton[SKELETON] = "";
@@ -305,6 +511,8 @@ static Value new_format(int kind, Value locales, Value options) {
     return date_format(locales, options, NEEDS_DATE | NEEDS_TIME, NEEDS_DATE);
   case I_NAMES:
     return names_format(locales, options);
+  case I_DURATION:
+    return duration_format(locales, options);
   case I_LIST:
     return list_format(locales, options);
   case I_LOCALE:
@@ -760,6 +968,10 @@ static void class_members(Value proto, int kind) {
     break;
   case I_NAMES:
     METHOD(proto, "of", 1, name_of, 0);
+    break;
+  case I_DURATION:
+    METHOD(proto, "format", 1, duration_text, 0);
+    METHOD(proto, "formatToParts", 1, duration_text, 1);
     break;
   case I_LIST:
     METHOD(proto, "format", 1, list_text, 0);

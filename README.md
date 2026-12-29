@@ -90,7 +90,7 @@ The compiler links and installs only the one a program needs. `getDisposable()` 
 ## Intl and locale methods
 
 `ziran/javascript/intl` is the `Intl` object: `Collator`, `DateTimeFormat`,
-`DisplayNames`, `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`,
+`DisplayNames`, `DurationFormat`, `ListFormat`, `Locale`, `NumberFormat`, `PluralRules`,
 `RelativeTimeFormat` and `Segmenter`. `ziran/javascript/locale` holds
 `toLocaleString` of numbers and BigInts, `localeCompare` and `normalize`. A program
 links each one by using it.

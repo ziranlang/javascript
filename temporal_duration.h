@@ -1,16 +1,6 @@
 /* Duration balances the time fields only. Retain the calendar components for
  * serialization and for totals relative to a particular ISO calendar date. */
 
-typedef struct {
-  double fields[10];
-} TemporalDuration;
-
-static const char *const duration_fields[] = {
-    "years",   "months",  "weeks",        "days",         "hours",
-    "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"};
-static const int64_t temporal_sizes[] = {
-    0, 0, 7 * NS_DAY, NS_DAY, NS_HOUR, NS_MINUTE, NS_SECOND, 1000000, 1000, 1};
-
 static int temporal_unit(Value name) {
   char text[32];
   temporal_ascii(name, text, sizeof text);
@@ -31,117 +21,6 @@ static int temporal_required_unit(Value options, const char *key) {
     temporal_range("missing required Temporal unit");
   }
   return temporal_unit(name);
-}
-
-static int duration_sign(const TemporalDuration *d) {
-  for (int i = 0; i < 10; i++) {
-    if (d->fields[i]) {
-      return d->fields[i] < 0 ? -1 : 1;
-    }
-  }
-  return 0;
-}
-
-/* Every field is an integer. A nanosecond count can pass 2^63, so each field
- * splits into days and the rest before the sum. */
-static Span duration_ns(const TemporalDuration *d, int first) {
-  Span total = {0, 0};
-  for (int i = first; i < 10; i++) {
-    total = span_add(total, span_from(d->fields[i], temporal_sizes[i]));
-  }
-  return total;
-}
-
-static void duration_validate(const TemporalDuration *d) {
-  int sign = duration_sign(d);
-  for (int i = 0; i < 10; i++) {
-    double x = d->fields[i];
-    if (!isfinite(x) || x != trunc(x) || x * sign < 0 ||
-        (i < 3 && fabs(x) >= 4294967296.0) ||
-        (i > 2 &&
-         fabs(x) >= 9007199254740992.0 * (NS_SECOND / (double)temporal_sizes[i]))) {
-      temporal_range("invalid Temporal duration component");
-    }
-  }
-  /* The exclusive upper bound is 2^53 seconds, including subsecond fields. */
-  int64_t seconds = INT64_C(1) << 53;
-  Span limit = {seconds / 86400, seconds % 86400 * NS_SECOND};
-  if (span_compare(span_magnitude(duration_ns(d, 3)), limit) >= 0) {
-    temporal_range("duration exceeds the supported time range");
-  }
-}
-
-static TemporalDuration duration_parse(const char *p) {
-  TemporalDuration d = {0};
-  int sign = *p == '-' ? -1 : 1;
-  if (*p == '-' || *p == '+') {
-    p++;
-  }
-  if (*p != 'P' && *p != 'p') {
-    temporal_range("expected an ISO duration");
-  }
-  p++;
-  int time = 0, last = -1;
-  while (*p) {
-    if (!time && (*p == 'T' || *p == 't')) {
-      time = 1;
-      p++;
-    }
-    if (*p < '0' || *p > '9') {
-      temporal_range("invalid ISO duration");
-    }
-    double value = 0;
-    do {
-      value = value * 10 + (*p++ - '0');
-    } while (*p >= '0' && *p <= '9');
-    int fractional = *p == '.' || *p == ',';
-    int64_t fraction = iso_fraction(&p);
-    const char *letters = time ? "HMS" : "YMWD";
-    const char *unit =
-        *p ? strchr(letters, *p >= 'a' && *p <= 'z' ? *p - 'a' + 'A' : *p) : NULL;
-    if (!unit || (fractional && (!time || p[1]))) {
-      temporal_range("invalid duration unit");
-    }
-    int index = (int)(unit - letters) + (time ? 4 : 0);
-    if (index <= last) {
-      temporal_range("duration fields out of order");
-    }
-    d.fields[index] = value ? sign * value : 0;
-    int64_t nanos = fraction * (temporal_sizes[index] / NS_SECOND);
-    for (int i = index + 1; nanos && i < 10; i++) {
-      d.fields[i] = sign * (nanos / temporal_sizes[i]);
-      nanos %= temporal_sizes[i];
-    }
-    last = index;
-    p++;
-  }
-  if (last < 0) {
-    temporal_range("empty ISO duration");
-  }
-  duration_validate(&d);
-  return d;
-}
-
-static TemporalDuration duration_fields_from(Value value, TemporalDuration d) {
-  if (!object(value)) {
-    type_error("expected a duration property bag");
-  }
-  /* ToTemporalPartialDurationRecord gets properties in alphabetical order. */
-  static const int order[] = {3, 4, 8, 7, 5, 1, 9, 6, 2, 0};
-  int supplied = 0;
-  for (int j = 0; j < 10; j++) {
-    int i = order[j];
-    Value v = zx_get(value, duration_fields[i]);
-    if (!absent(v)) {
-      d.fields[i] = number_of(v) + 0.0;
-      supplied = 1;
-    }
-  }
-  if (!supplied) {
-    type_error("duration fields are required");
-  }
-  duration_validate(&d);
-  return d;
 }
 
 static TemporalDuration temporal_fields(Value);

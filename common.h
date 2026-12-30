@@ -117,9 +117,9 @@ static Value to_primitive(Value input, Value primitive_key, int hint) {
 }
 
 static void define_method(Value target, const char *name, int length, Value function) {
-  zxv_define_property(function, zx("name"), zx_props("value", name, "configurable", 1));
   zxv_define_property(function, zx("length"),
                       zx_props("value", length, "configurable", 1));
+  zxv_define_property(function, zx("name"), zx_props("value", name, "configurable", 1));
   zxv_define_property(target, zx(name),
                       zx_props("value", function, "writable", 1, "configurable", 1));
 }

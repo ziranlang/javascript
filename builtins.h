@@ -45,6 +45,7 @@
 #define ENGINE_TYPE_ERROR zxv_builtin(123)
 #define ENGINE_AGGREGATE_ERROR zxv_builtin(125)
 #define ENGINE_SUPPRESSED_ERROR zxv_builtin(126)
+#define ENGINE_IS_ERROR zxv_builtin(127)
 
 /* A symbol that the language gives by a name. */
 #define WELL_KNOWN(name) zxv_call1(ENGINE_WELL_KNOWN_SYMBOL, zx(name))

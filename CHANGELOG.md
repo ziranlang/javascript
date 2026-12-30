@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- `Error.isError` is a property of `Error`, built-in functions list `length` before `name`, and disposing an async iterator calls its `return` without arguments.
 - `Intl.Locale` reports regional preferences, script direction, time zones and week settings. `Intl.DurationFormat` formats localized unit lists and digital clocks.
 - String searches reject positions that convert to BigInt and ignore extra arguments. Padding skips filler conversion when the text is already long enough.
 - Deferred imports resolve computed paths and expose live bindings on demand. The objects of other imports are live too. Built-in methods reuse private property descriptors. The `arguments` object of a sloppy function follows its parameters and has `callee`. Its `caller` and `arguments` are null and inherited, as in current engines, and the function that refuses `callee` in strict code cannot be changed. `Array.prototype` has `Symbol.unscopables`, and `toGMTString` no longer renames `toUTCString`. The prototypes of generators have `next`, `return` and `throw`, and `trimLeft` and `trimRight` are `trimStart` and `trimEnd`.

@@ -74,6 +74,8 @@ static Value resolve(Value target, Value value) {
   return zx_undefined();
 }
 
+#include "generator_requests.h"
+
 /* The two resolving functions share [target, called]: only the first counts. */
 static int first_call(Value state) {
   if (zx_truth(zx_get(state, 1))) {
@@ -605,4 +607,8 @@ static void zx_module_init(void) {
   zxv_export("adopt", zxv_callback(adopt));
   zxv_export("promised", zxv_callback(promised));
   zxv_export("create", zxv_callback(create));
+  zxv_export("generatorRequest", zxv_callback(generatorRequest));
+  zxv_export("generatorTake", zxv_callback(generatorTake));
+  zxv_export("generatorAnswer", zxv_callback(generatorAnswer));
+  zxv_export("generatorRefuse", zxv_callback(generatorRefuse));
 }

@@ -114,7 +114,7 @@ static Value iterator_failed(Value result, Value error) {
 static Value call_return(Value iterator, Value result) {
   Value method = zx_get(iterator, "return"), later = zx_undefined();
   if (!missing(method)) {
-    later = zx_call(adopt, zxv_call_this(method, iterator, zx_list(zx_undefined())));
+    later = zx_call(adopt, zxv_call_this(method, iterator, zx_array()));
   }
   if (zxv_is_array(zxv_promise_info(later))) {
     zxv_awaitable_react(later, zxv_callback(iterator_closed),

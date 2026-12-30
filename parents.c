@@ -100,8 +100,8 @@ static void add_methods(Value target, Value kind) {
 }
 
 static void named(Value function, Value name, int length) {
-  fixed(function, zx("name"), name);
   fixed(function, zx("length"), zx(length));
+  fixed(function, zx("name"), name);
 }
 
 /* The engine needs the C function's own name at each binding. */
@@ -562,8 +562,8 @@ static void add_view_members(Value it, Value constructor, Value kind) {
 }
 
 static void link_constructor(Value it, Value constructor, Value name, int length) {
-  fixed(constructor, zx("name"), name);
   fixed(constructor, zx("length"), zx(length));
+  fixed(constructor, zx("name"), name);
   define_builtin_property(
       constructor, zx("prototype"),
       zx_props("value", it, "writable", 0, "enumerable", 0, "configurable", 0));
@@ -768,12 +768,17 @@ static void add_error_capture(Value it) {
       zxv_bind_receiver(capture_stack, zx_undefined(), zx("captureStackTrace"), zx(2)));
 }
 
+static void add_error_test(Value it) {
+  hidden(zx_get(it, "constructor"), zx("isError"), ENGINE_IS_ERROR);
+}
+
 static Value errorParent(Value kind) {
   (void)kind;
   Value it = error_parent(zxv_builtin(118), zx("Error"));
   add_error_text(it);
   add_error_stack(it);
   add_error_capture(it);
+  add_error_test(it);
   return it;
 }
 

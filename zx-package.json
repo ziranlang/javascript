@@ -6,7 +6,7 @@
   "dependencies": {
     "ziran/math": "9ab36370161d511d4400cc8d3ff391f614d20730",
     "ziran/json": "5ecbc7dc85cf8103499cfb85d057f824db80e771",
-    "ziran/time": "4c129433731629bef66c107f438b2af9e8f0f97d",
+    "ziran/time": "c97dfb8af1be9c3ed0e207680228e358a8348f53",
     "ziran/bytes": "e595aefbad501c9e89b75a71a11a1c70a6c44ef6"
   },
   "entries": {

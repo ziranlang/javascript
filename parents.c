@@ -556,8 +556,8 @@ static void add_view_members(Value it, Value constructor, Value kind) {
     if (zx_equal(name, "buffer") || zx_equal(name, "byteLength") ||
         zx_equal(name, "byteOffset") || zx_equal(name, "length") ||
         zx_equal(name, "detached") || zx_equal(name, "immutable") ||
-        zx_equal(name, "growable") ||
-        zx_equal(name, "resizable") || zx_equal(name, "maxByteLength")) {
+        zx_equal(name, "growable") || zx_equal(name, "resizable") ||
+        zx_equal(name, "maxByteLength")) {
       define_builtin_property(it, name, zx_props("get", function, "configurable", 1));
     } else if (!zx_equal(name, "construct") && !zx_equal(name, "kind")) {
       int own = zx_equal(name, "from") || zx_equal(name, "of") ||
@@ -679,9 +679,22 @@ static Value stack_getter(Value unused, Value args) {
     type_error("Error.prototype.stack requires that 'this' be an Object");
   }
   Value stack = zx_truth(zxv_call1(ENGINE_IS_ERROR, target))
-                    ? zxv_call2(engine_own, target, zx("stack"))
+                    ? zxv_call2(ENGINE_OWN, target, zx("stack"))
                     : zx_undefined();
-  return zxv_same(stack, zx_undefined()) ? stack : zx_get(stack, "value");
+  if (zxv_same(stack, zx_undefined())) {
+    return stack;
+  }
+  /* Some hosts keep traces behind an intrinsic accessor. Never invoke a
+   * user replacement when the prototype getter is called directly. */
+  Value getter = zx_get(stack, "get");
+  if (callable(getter)) {
+    Value fresh = zxv_call2(ENGINE_OWN, zxv_error(zx("")), zx("stack"));
+    if (object(fresh) && zxv_same(getter, zx_get(fresh, "get"))) {
+      return zxv_call3(ENGINE_CALL, getter, target, zx_array());
+    }
+    return zx_undefined();
+  }
+  return zx_get(stack, "value");
 }
 
 /* An object that extends an error gets a stack of its own. */
@@ -693,12 +706,15 @@ static Value stack_setter(Value unused, Value args) {
       zxv_same(target, zxv_kind_parent(zx(KIND_ERROR)))) {
     type_error("Error.prototype.stack takes an object and a text");
   }
-  if (zxv_same(zxv_call2(engine_own, target, zx("stack")), zx_undefined())) {
-    define_builtin_property(
-        target, zx("stack"),
-        zx_props("value", stack, "writable", 1, "enumerable", 1, "configurable", 1));
-  } else {
-    zxv_set(target, zx("stack"), stack);
+  if (zxv_same(zxv_call2(ENGINE_OWN, target, zx("stack")), zx_undefined())) {
+    Value own =
+        zx_props("value", stack, "writable", 1, "enumerable", 1, "configurable", 1);
+    zxv_set_prototype(own, zx_null());
+    if (!zx_truth(zxv_call3(ENGINE_DEFINE, target, zx("stack"), own))) {
+      type_error("Cannot define the stack of this object");
+    }
+  } else if (!zx_truth(zxv_invoke(ENGINE_SET, target, zx("stack"), stack, target))) {
+    type_error("Cannot set the stack of this object");
   }
   return zx_undefined();
 }

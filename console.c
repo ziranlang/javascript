@@ -143,7 +143,7 @@ typedef struct {
 
 typedef struct {
   Value path, refs;
-  int limit, hidden;
+  int limit, hidden, cell; /* a cell of a table lists three items */
 } Inspection;
 
 static Value inspect(const Inspection *how, Value value, int depth);
@@ -379,8 +379,8 @@ static void add_named(const Inspection *how, Shape *shape, Value value,
 /* A run of missing elements counts as one item. */
 static void add_elements(const Inspection *how, Shape *shape, Value value, int length,
                          int depth) {
-  int shown = 0, i = 0;
-  for (; i < length && shown < 100; shown++) {
+  int shown = 0, i = 0, most = how->cell ? 3 : 100;
+  for (; i < length && shown < most; shown++) {
     Value property = own_property(value, number_text(i));
     if (!zx_truth(property)) {
       int start = i++;
@@ -501,7 +501,7 @@ static Value circular_mark(const Inspection *how, Value value, Value frame) {
 }
 
 static Value inspect_value(Value value) {
-  Inspection how = {zx_array(), zx_array(), 2, 0};
+  Inspection how = {zx_array(), zx_array(), 2, 0, 0};
   return inspect(&how, value, 0);
 }
 
@@ -730,7 +730,7 @@ static Value render(Value value, int code) {
                     code == 's'   ? 0
                     : code == 'o' ? 4
                                   : 2,
-                    code == 'o'};
+                    code == 'o', 0};
   return inspect(&how, value, 0);
 }
 
@@ -773,9 +773,32 @@ static Value formatConsole(Value args) {
  * device's log can tell them apart. */
 static FILE warnings = {.channel = 4, .permanent = 1};
 
-static Value write_line(Value level, Value args) {
-  Value line = formatConsole(args);
-  int to = (int)zx_number(level);
+/* What stands before the lines of the open groups. */
+static Value indentation;
+
+static Value indent(void) {
+  return zxv_is_string(indentation) ? indentation : zx("");
+}
+
+/* TEXT with BETWEEN at the end of each line. */
+static Value with_breaks(Value text, Value between) {
+  Value parts = zx_array();
+  for (;;) {
+    int end = (int)zxv_find(text, zx("\n"), 0);
+    if (end < 0) {
+      break;
+    }
+    zxv_append(parts, zxv_units(text, 0, end));
+    text = zxv_units_after(text, end + 1);
+  }
+  zxv_append(parts, text);
+  return zxv_join_items(parts, between);
+}
+
+static Value write_text(Value line, int to) {
+  if (zx_length(indent())) {
+    line = zxv_concat(indent(), with_breaks(line, zx_join("\n", indent())));
+  }
   FILE *stream = to == 2 ? &warnings : to ? stderr : stdout;
   /* The C UTF-8 view ends at NUL. Preserve embedded NULs on both streams. */
   int start = 0;
@@ -798,6 +821,331 @@ static Value write_line(Value level, Value args) {
   fputc('\n', stream);
   fflush(stream);
   return zx_undefined();
+}
+
+static Value write_line(Value level, Value args) {
+  return write_text(formatConsole(args), (int)zx_number(level));
+}
+
+static Value console_label(Value args) {
+  Value label = zx_get(args, 0);
+  return zxv_same(label, zx_undefined()) ? zx("default")
+                                         : zx_text(to_primitive(label, primitive, 1));
+}
+
+/* Counters and starting times, by label. */
+static Value counters, starts;
+
+static Value table_of(Value *table) {
+  if (zxv_value_type(*table) != ZXV_OBJECT) {
+    *table = zx_object();
+  }
+  return *table;
+}
+
+static Value count_calls(Value reset, Value args) {
+  Value label = console_label(args), key = zxv_concat(zx(":"), label);
+  Value table = table_of(&counters);
+  int count = zx_truth(zx_get(table, key)) ? (int)zx_number(zx_get(table, key)) : 0;
+  if (zx_truth(reset)) {
+    if (!count) {
+      return write_text(zx_join("Count for '", label, "' does not exist"), 2);
+    }
+    zx_set(table, key, 0);
+    return zx_undefined();
+  }
+  zx_set(table, key, count + 1);
+  return write_text(zx_join(label, ": ", number_text(count + 1)), 0);
+}
+
+static Value two_digits(int n, int width) {
+  Value text = number_text(n);
+  while (zx_length(text) < width) {
+    text = zxv_concat(zx("0"), text);
+  }
+  return text;
+}
+
+/* 1.234ms, 1.234s, 1:02.345 (m:ss.mmm) or 1:02:03 (h:mm:ss) */
+static Value elapsed_text(double ms) {
+  if (ms < 1000) {
+    return zx_join(number_text(floor(ms * 1000 + 0.5) / 1000), "ms");
+  }
+  double seconds = ms / 1000;
+  int thousandths = (int)floor(ms + 0.5) % 1000;
+  if (seconds < 60) {
+    return zx_join(number_text((int)floor(ms + 0.5) / 1000), ".",
+                   two_digits(thousandths, 3), "s");
+  }
+  int whole = (int)seconds, hours = whole / 3600, minutes = whole / 60 % 60;
+  Value left = two_digits(whole % 60, 2);
+  if (hours) {
+    return zx_join(number_text(hours), ":", two_digits(minutes, 2), ":", left,
+                   " (h:mm:ss)");
+  }
+  return zx_join(number_text(minutes), ":", left, ".", two_digits(thousandths, 3),
+                 " (m:ss.mmm)");
+}
+
+enum { TIME_START, TIME_END, TIME_LOG };
+
+static Value time_label(Value step, Value args) {
+  int op = (int)zx_number(step);
+  double now = zxv_now();
+  Value label = console_label(args), key = zxv_concat(zx(":"), label);
+  Value table = table_of(&starts), start = zx_get(table, key);
+  int known = zxv_value_type(start) == ZXV_NUMBER;
+  if (op == TIME_START) {
+    if (known) {
+      return write_text(
+          zx_join("Label '", label, "' already exists for console.time()"), 2);
+    }
+    zx_set(table, key, now);
+    return zx_undefined();
+  }
+  if (!known) {
+    return write_text(zx_join("No such label '", label, "' for console.",
+                              op == TIME_END ? "timeEnd()" : "timeLog()"),
+                      2);
+  }
+  Value line = zx_join(label, ": ", elapsed_text(fmax(0, now - zx_number(start))));
+  if (op == TIME_END) {
+    zx_set(table, key, zx_undefined());
+  } else {
+    for (int i = 1; i < zx_length(args); i++) {
+      line = zx_join(line, " ", render(zx_get(args, i), 0));
+    }
+  }
+  return write_text(line, 0);
+}
+
+/* A browser puts a mark on its recording here. Nothing records this program. */
+static Value time_stamp(Value unused, Value args) {
+  (void)unused;
+  console_label(args);
+  return zx_undefined();
+}
+
+static Value assert_that(Value unused, Value args) {
+  (void)unused;
+  if (zx_truth(zx_get(args, 0))) {
+    return zx_undefined();
+  }
+  Value rest = zx_array();
+  for (int i = 1; i < zx_length(args); i++) {
+    zxv_append(rest, zx_get(args, i));
+  }
+  if (zxv_is_string(zx_get(rest, 0))) {
+    zx_set(rest, 0, zx_join("Assertion failed: ", zx_get(rest, 0)));
+    return write_text(formatConsole(rest), 2);
+  }
+  Value line = formatConsole(rest);
+  return write_text(
+      zx_length(rest) ? zx_join("Assertion failed ", line) : zx("Assertion failed"), 2);
+}
+
+static Value open_group(Value unused, Value args) {
+  (void)unused;
+  if (zx_length(args)) {
+    write_text(formatConsole(args), 0);
+  }
+  indentation = zx_join(indent(), "  ");
+  return zx_undefined();
+}
+
+static Value close_group(Value unused, Value args) {
+  (void)unused;
+  (void)args;
+  int length = zx_length(indent());
+  indentation = zxv_units(indent(), 0, length > 2 ? length - 2 : 0);
+  return zx_undefined();
+}
+
+/* Only a terminal can be cleared, and this program may write anywhere else. */
+static Value clear_console(Value unused, Value args) {
+  (void)unused;
+  (void)args;
+  return zx_undefined();
+}
+
+static Value write_object(Value unused, Value args) {
+  (void)unused;
+  Value options = zx_get(args, 1), depth = zx_undefined();
+  Inspection how = {zx_array(), zx_array(), 2, 0, 0};
+  if (object(options)) {
+    depth = zx_get(options, "depth");
+    how.hidden = zx_truth(zx_get(options, "showHidden"));
+    if (zxv_same(depth, zx_null())) {
+      how.limit = 1 << 20;
+    } else if (zxv_value_type(depth) == ZXV_NUMBER) {
+      how.limit = (int)fmin(zx_number(depth), 1 << 20);
+    }
+  }
+  return write_text(inspect(&how, zx_get(args, 0), 0), 0);
+}
+
+static Value write_trace(Value unused, Value args) {
+  (void)unused;
+  Value line = zx("Trace");
+  if (zx_length(args)) {
+    line = zx_join(line, ": ", formatConsole(args));
+  }
+  Value stack = zx_get(zxv_error(zx("")), "stack");
+  int calls = zxv_is_string(stack) ? (int)zxv_find(stack, zx("\n"), 0) : -1;
+  if (calls >= 0) {
+    line = zxv_concat(line, zxv_units_after(stack, calls));
+  }
+  return write_text(line, 1);
+}
+
+static Value cell_text(Value value) {
+  Inspection how = {zx_array(), zx_array(), 0, 0, 1};
+  if (object(value) && zxv_value_type(value) != ZXV_ARRAY &&
+      zx_length(zxv_property_keys(value)) > 2) {
+    how.limit = -1;
+  }
+  return with_breaks(inspect(&how, value, 0), zx(" "));
+}
+
+/* The text of the property KEY of ROW, which is not read if it has a getter. */
+static Value property_cell(Value row, Value key) {
+  Value property = own_property(row, key);
+  if (!zx_truth(property)) {
+    return cell_text(zx_get(row, key));
+  }
+  if (zx_truth(zx_get(property, "get"))) {
+    return zx("[Getter]");
+  }
+  return cell_text(zx_get(property, "value"));
+}
+
+static Value rule_line(Value widths, const char *left, const char *cross,
+                       const char *right) {
+  Value line = zx(left);
+  for (int i = 0; i < zx_length(widths); i++) {
+    int width = (int)zx_number(zx_get(widths, i)) + 2;
+    Value bar = zx("");
+    while (width--) {
+      bar = zxv_concat(bar, zx("─"));
+    }
+    line = zx_join(line, i ? cross : "", bar);
+  }
+  return zxv_concat(line, zx(right));
+}
+
+static Value cells_line(Value widths, Value columns, int row) {
+  Value line = zx("");
+  for (int i = 0; i < zx_length(widths); i++) {
+    Value cell = zx_get(zx_get(columns, i), row);
+    cell = zxv_is_string(cell) ? cell : zx("");
+    line = zx_join(line, "│ ", cell,
+                   spaces((int)zx_number(zx_get(widths, i)) - zx_length(cell) + 1));
+  }
+  return zxv_concat(line, zx("│"));
+}
+
+static Value write_columns(Value columns, int rows) {
+  Value widths = zx_array(), lines = zx_array();
+  for (int i = 0; i < zx_length(columns); i++) {
+    int width = 0;
+    for (int row = 0; row <= rows; row++) {
+      Value cell = zx_get(zx_get(columns, i), row);
+      if (zxv_is_string(cell) && zx_length(cell) > width) {
+        width = zx_length(cell);
+      }
+    }
+    zxv_append(widths, zxv_number(width));
+  }
+  zxv_append(lines, rule_line(widths, "┌", "┬", "┐"));
+  zxv_append(lines, cells_line(widths, columns, 0));
+  zxv_append(lines, rule_line(widths, "├", "┼", "┤"));
+  for (int row = 1; row <= rows; row++) {
+    zxv_append(lines, cells_line(widths, columns, row));
+  }
+  zxv_append(lines, rule_line(widths, "└", "┴", "┘"));
+  return write_text(zxv_join_items(lines, zx("\n")), 0);
+}
+
+/* The column of KEY, made at its first use. Items below the heading are rows. */
+static Value column_of(Value columns, Value keys, Value key) {
+  int at = (int)zxv_index(keys, key, 0);
+  if (at < 0) {
+    at = zx_length(keys);
+    zxv_append(keys, key);
+    zxv_append(columns, zx_list(key));
+  }
+  return zx_get(columns, at);
+}
+
+static Value write_table(Value unused, Value args) {
+  (void)unused;
+  Value data = zx_get(args, 0), wanted = zx_get(args, 1);
+  if (!object(data)) {
+    return write_line(zxv_number(0), args);
+  }
+  int map = branded(data, "Map"), set = branded(data, "Set");
+  Value index = zx_list(map || set ? "(iteration index)" : "(index)");
+  Value values = zx_list("Values"), names = zx_list("Key");
+  Value columns = zx_array(), keys = zx_array(), rows = zx_array();
+  int plain = 0, fixed = zxv_value_type(wanted) == ZXV_ARRAY;
+  if (map || set) {
+    Value entries = map ? zx_method(data, "entries") : zx_method(data, "values");
+    for (;;) {
+      Value step = zx_method(entries, "next");
+      if (zx_truth(zx_get(step, "done"))) {
+        break;
+      }
+      zxv_append(rows, zx_get(step, "value"));
+    }
+  } else {
+    Value all = zxv_property_keys(data);
+    for (int i = 0; i < zx_length(all); i++) {
+      Value property = own_property(data, zx_get(all, i));
+      if (zxv_is_string(zx_get(all, i)) && zx_truth(property) &&
+          zx_truth(zx_get(property, "enumerable"))) {
+        zxv_append(rows, zx_get(all, i));
+      }
+    }
+  }
+  for (int i = 0; fixed && i < zx_length(wanted); i++) {
+    column_of(columns, keys, zx_text(zx_get(wanted, i)));
+  }
+  int count = zx_length(rows);
+  for (int i = 0; i < count; i++) {
+    Value row = zx_get(rows, i);
+    zx_set(index, i + 1, map || set ? number_text(i) : row);
+    if (map) {
+      zx_set(names, i + 1, cell_text(zx_get(row, 0)));
+    }
+    Value value = map ? zx_get(row, 1) : set ? row : zx_get(data, row);
+    if (!object(value) || callable(value) || map || set) {
+      zx_set(values, i + 1, cell_text(value));
+      plain = 1;
+      continue;
+    }
+    Value parts = fixed ? wanted : zxv_property_keys(value);
+    for (int j = 0; j < zx_length(parts); j++) {
+      Value key = fixed ? zx_text(zx_get(parts, j)) : zx_get(parts, j);
+      Value property = own_property(value, key);
+      int shown =
+          zx_truth(property) && (fixed || zx_truth(zx_get(property, "enumerable")));
+      if (!zxv_is_string(key) || !shown) {
+        continue;
+      }
+      zx_set(column_of(columns, keys, key), i + 1, property_cell(value, key));
+    }
+  }
+  Value shown = zx_list(index);
+  if (map) {
+    zxv_append(shown, names);
+  }
+  for (int i = 0; i < zx_length(columns); i++) {
+    zxv_append(shown, zx_get(columns, i));
+  }
+  if (plain) {
+    zxv_append(shown, values);
+  }
+  return write_columns(shown, count);
 }
 
 static Value getConsole(void) {
@@ -831,11 +1179,26 @@ static void installConsoleMember(Value name, Value method) {
 }
 
 static void zx_module_init(void) {
-  zxv_export("log", zxv_bind(write_line, zxv_number(0)));
-  zxv_export("info", zxv_bind(write_line, zxv_number(0)));
-  zxv_export("debug", zxv_bind(write_line, zxv_number(0)));
-  zxv_export("warn", zxv_bind(write_line, zxv_number(2)));
-  zxv_export("error", zxv_bind(write_line, zxv_number(1)));
+  zxv_export("log", zxv_bind_method(write_line, zxv_number(0)));
+  zxv_export("info", zxv_bind_method(write_line, zxv_number(0)));
+  zxv_export("debug", zxv_bind_method(write_line, zxv_number(0)));
+  zxv_export("warn", zxv_bind_method(write_line, zxv_number(2)));
+  zxv_export("error", zxv_bind_method(write_line, zxv_number(1)));
+  zxv_export("count", zxv_bind_method(count_calls, zxv_number(0)));
+  zxv_export("countReset", zxv_bind_method(count_calls, zxv_number(1)));
+  zxv_export("time", zxv_bind_method(time_label, zxv_number(TIME_START)));
+  zxv_export("timeEnd", zxv_bind_method(time_label, zxv_number(TIME_END)));
+  zxv_export("timeLog", zxv_bind_method(time_label, zxv_number(TIME_LOG)));
+  zxv_export("timeStamp", zxv_bind_method(time_stamp, zxv_number(0)));
+  zxv_export("assert", zxv_bind_method(assert_that, zxv_number(0)));
+  zxv_export("clear", zxv_bind_method(clear_console, zxv_number(0)));
+  zxv_export("dir", zxv_bind_method(write_object, zxv_number(0)));
+  zxv_export("dirxml", zxv_bind_method(write_line, zxv_number(0)));
+  zxv_export("group", zxv_bind_method(open_group, zxv_number(0)));
+  zxv_export("groupCollapsed", zxv_bind_method(open_group, zxv_number(0)));
+  zxv_export("groupEnd", zxv_bind_method(close_group, zxv_number(0)));
+  zxv_export("table", zxv_bind_method(write_table, zxv_number(0)));
+  zxv_export("trace", zxv_bind_method(write_trace, zxv_number(0)));
   zxv_export("installConsoleMember", zxv_callback(installConsoleMember));
   zxv_export("getConsole", zxv_callback(getConsole));
   zxv_export("installConsole", zxv_callback(installConsole));

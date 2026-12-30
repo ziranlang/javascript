@@ -1841,9 +1841,12 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
   /* Repeating a reference that matches nothing changes nothing. */
   int group = atom->open != RX_NO_GROUP && atom->allowed == 1;
   int empty = group && atom->empty, again = empty && high > 1;
+  /* A top-level loop starts with an unset trailing marker. Inside another
+   * loop a previous iteration can leave that marker at the very same offset. */
+  int fresh = rx->depth == 1 && low == 1 && high <= RX_MAX_REPEAT;
   /* When a mandatory repetition matches nothing, the engine cannot tell it from the
    * start of the loop. That matters where the body tries nothing first. */
-  if (again && low && rx->shy > atom->shy &&
+  if (!fresh && again && low && rx->shy > atom->shy &&
       (lazy || low > 1 || high <= RX_MAX_REPEAT)) {
     rx->uncertain = 1;
   }
@@ -1885,15 +1888,16 @@ static int rx_quantifier(Rx *rx, size_t start, const RxAtom *atom) {
     rx_number(rx, atom->marker, 10);
     rx_emit(rx, "'))(?(?=(?C1))(?!))|(?C1)))");
   } else if (atom->marker) {
-    /* The empty group after a repetition ends behind the one before the loop
-     * exactly when this is not the first. */
+    /* A fresh trailing marker distinguishes an empty first iteration from
+     * subsequent ones. Otherwise only a strictly later offset proves progress. */
     uint32_t outer = rx->outer;
     rx_open_group(rx);
     rx->outer = outer;
-    rx_emit(rx, "(?(?!(?C'G");
-    rx_number(rx, atom->marker, 10);
+    uint32_t end = (uint32_t)rx->engine;
+    rx_emit(rx, fresh ? "(?(?=(?C'G" : "(?(?!(?C'G");
+    rx_number(rx, fresh ? end : atom->marker, 10);
     rx_unit(rx, ',');
-    rx_number(rx, (uint32_t)rx->engine, 10);
+    rx_number(rx, fresh ? atom->marker : end, 10);
     rx_emit(rx, "'))(?C1))())");
   }
   if (!low && high == 1) {

@@ -1,6 +1,6 @@
-/* A deferred module namespace has live, read-only exports. Its backing
- * object holds only the shape. Reading the value calls the binding reader
- * after the linker-supplied evaluator has completed synchronously. */
+/* A module namespace has live, read-only exports. Its backing object holds only the
+ * shape. Reading the value calls the binding reader. The namespace of a deferred module
+ * first lets the linker-supplied evaluator complete synchronously. */
 static void namespace_evaluate(Value state) {
   Value evaluate = zx_get(state, 0);
   if (!absent(evaluate)) {
@@ -9,7 +9,7 @@ static void namespace_evaluate(Value state) {
 }
 
 static int namespace_export_key(Value state, Value key) {
-  if (symbol(key) || zx_equal(key, "then")) {
+  if (symbol(key) || (zx_equal(key, "then") && !absent(zx_get(state, 0)))) {
     return 0;
   }
   namespace_evaluate(state);
@@ -82,7 +82,8 @@ static Value namespace_type(Value state, Value args) {
   return zx(ZXV_OBJECT);
 }
 
-static Value deferredNamespace(Value evaluate, Value pairs) {
+static Value namespace_new(Value evaluate, Value pairs, const char *name) {
+  engine_install();
   Value record = zx_object(), readers = zx_object(), keys = zx_array();
   zxv_set_prototype(record, zx_null());
   zxv_set_prototype(readers, zx_null());
@@ -94,7 +95,7 @@ static Value deferredNamespace(Value evaluate, Value pairs) {
   }
   Value tag = WELL_KNOWN("toStringTag");
   zxv_append(keys, tag);
-  define_builtin_property(record, tag, zx_props("value", "Deferred Module"));
+  define_builtin_property(record, tag, zx_props("value", name));
   zxv_call1(engine_prevent, record);
   Value state = zx_list(evaluate, readers, keys);
   Value methods = zx_list(
@@ -107,7 +108,15 @@ static Value deferredNamespace(Value evaluate, Value pairs) {
       zxv_bind_method(forward_object, engine_extensible),
       zxv_bind_method(forward_object, engine_prevent), zx_undefined(), zx_undefined(),
       zxv_bind_method(namespace_type, state));
-  return zxv_invoke(exotic_new, methods, record, zx(0), record);
+  return zxv_invoke(ENGINE_EXOTIC_NEW, methods, record, zx(0), record);
+}
+
+static Value deferredNamespace(Value evaluate, Value pairs) {
+  return namespace_new(evaluate, pairs, "Deferred Module");
+}
+
+static Value moduleNamespace(Value pairs) {
+  return namespace_new(zx_undefined(), pairs, "Module");
 }
 
 /* The arguments have already been evaluated by the caller. Convert the

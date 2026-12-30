@@ -530,8 +530,9 @@ static void installDate(void) {
     zxv_define_property(date_prototype, name,
                         zx_props("value", function, "writable", 1, "configurable", 1));
   }
-  define_method(date_prototype, "toGMTString", 0,
-                zx_get(date_prototype, "toUTCString"));
+  zxv_define_property(date_prototype, zx("toGMTString"),
+                      zx_props("value", zx_get(date_prototype, "toUTCString"),
+                               "writable", 1, "configurable", 1));
   Value convert = zxv_bind_receiver(date_primitive, zx_undefined(),
                                     zx("[Symbol.toPrimitive]"), zx(1));
   zxv_define_property(date_prototype, primitive_key,

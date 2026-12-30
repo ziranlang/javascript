@@ -171,6 +171,16 @@ static Value listParent(Value kind) {
   call(ENGINE_METHOD_DEFINE, zx(METHOD_VALUES), zx("values"), zx(0), zx_undefined());
   add_methods(it, kind);
   hidden(it, symbol_key(zx("iterator")), zx_get(it, "values"));
+  static const char *const later[] = {
+      "at",         "copyWithin",    "entries",   "fill",    "find",     "findIndex",
+      "findLast",   "findLastIndex", "flat",      "flatMap", "includes", "keys",
+      "toReversed", "toSorted",      "toSpliced", "values"};
+  Value names = zxv_object();
+  zxv_set_prototype(names, zx_null());
+  for (unsigned i = 0; i < sizeof later / sizeof *later; i++) {
+    zx_set(names, later[i], zx_bool(1));
+  }
+  fixed(it, symbol_key(zx("unscopables")), names);
   return it;
 }
 

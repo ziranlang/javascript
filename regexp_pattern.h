@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "regexp_emoji.h"
 #include "regexp_shape.h"
 
 enum { RX_LAST_POINT = 0x10ffff, RX_MAX_REPEAT = 65535, RX_MAX_DEPTH = 240 };
@@ -79,6 +80,7 @@ typedef struct {
   int shy;                 /* How many parts so far would rather match nothing. */
   uint32_t varying;        /* The sum of what quantifiers so far leave open, limited. */
   int choices, references; /* How many "|" and references came so far. */
+  RxSet cased;             /* The points with a case, once rx_fold needs them. */
   int uncertain; /* Whether a counted repetition can end earlier than it should. */
 } Rx;
 
@@ -248,12 +250,16 @@ static void rx_set_invert(Rx *rx, RxSet *set) {
 }
 
 static int rx_set_has(const RxSet *set, uint32_t point) {
-  for (size_t i = 0; i < set->count && set->range[2 * i] <= point; i++) {
-    if (point <= set->range[2 * i + 1]) {
-      return 1;
+  size_t low = 0, high = set->count;
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    if (set->range[2 * middle + 1] < point) {
+      low = middle + 1;
+    } else {
+      high = middle;
     }
   }
-  return 0;
+  return low < set->count && set->range[2 * low] <= point;
 }
 
 static void rx_point(Rx *rx, uint32_t point) {
@@ -810,6 +816,238 @@ static void rx_class_expand(Rx *rx, RxClass *value) {
   value->property_length = 0;
 }
 
+/* A string keeps its points in order; adding never joins them. */
+static void rx_string_point(Rx *rx, RxSet *string, uint32_t point) {
+  string->range = rx_grow(rx, string->range, string->count, &string->capacity,
+                          2 * sizeof(uint32_t));
+  if (string->count < string->capacity) {
+    string->range[string->count++] = point;
+  }
+}
+
+/* The least of the points that compare equal to POINT. */
+static uint32_t rx_fold(Rx *rx, uint32_t point) {
+  if (!(rx->mode & RX_IGNORE) || point >= 0x1f000) { /* Emoji have no case. */
+    return point;
+  }
+  if (point < 128 && !rx_among(point, "kKsS")) {
+    return point >= 'A' && point <= 'Z' ? point + 32 : point;
+  }
+  /* Closing a set looks at every point. Do that only for those with a case. */
+  if (!rx->cased.count) {
+    size_t start = rx->count;
+    rx_emit(rx, "[\\p{CWCF}\\p{CWCM}]");
+    if (!rx_scan(rx, start, 0, &rx->cased)) {
+      rx_fail(rx, "unsupported Unicode property");
+    }
+    rx->count = start;
+  }
+  if (!rx_set_has(&rx->cased, point)) {
+    return point;
+  }
+  RxSet one = {0};
+  rx_set_push(rx, &one, point, point);
+  rx_close_case(rx, &one);
+  uint32_t least = one.count ? one.range[0] : point;
+  free(one.range);
+  return least;
+}
+
+static int rx_string_same(Rx *rx, const RxSet *a, const RxSet *b) {
+  if (a->count != b->count) {
+    return 0;
+  }
+  for (size_t i = 0; i < a->count; i++) {
+    if (a->range[i] != b->range[i] &&
+        rx_fold(rx, a->range[i]) != rx_fold(rx, b->range[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int rx_string_in(Rx *rx, const RxClass *value, const RxSet *string) {
+  for (size_t i = 0; i < value->string_count; i++) {
+    if (rx_string_same(rx, &value->strings[i], string)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Takes over STRING, which can be in VALUE already. */
+static void rx_string_add(Rx *rx, RxClass *value, RxSet string) {
+  value->strings = rx_grow(rx, value->strings, value->string_count,
+                           &value->string_capacity, sizeof *value->strings);
+  if (value->string_count < value->string_capacity) {
+    value->strings[value->string_count++] = string;
+  } else {
+    free(string.range);
+  }
+}
+
+/* Takes over STRING. A string of one point is an ordinary member. */
+static void rx_string(Rx *rx, RxClass *value, RxSet string) {
+  if (string.count != 1 && !rx_string_in(rx, value, &string)) {
+    rx_string_add(rx, value, string);
+    return;
+  }
+  if (string.count == 1) {
+    rx_set_add(rx, &value->set, string.range[0], string.range[0]);
+  }
+  free(string.range);
+}
+
+/* The second letters of the flags of Unicode 17, by first letter. */
+static const char rx_flags[] = "CDEFGILMOQRSTUWXZ\0"
+                               "ABDEFGHIJLMNOQRSTVWYZ\0"
+                               "ACDFGHIKLMNOPQRUVWXYZ\0"
+                               "EGJKMOZ\0"
+                               "ACEGHRSTU\0"
+                               "IJKMOR\0"
+                               "ABDEFGHILMNPQRSTUWY\0"
+                               "KMNRTU\0"
+                               "CDELMNOQRST\0"
+                               "EMOP\0"
+                               "EGHIMNPRWYZ\0"
+                               "ABCIKRSTUVY\0"
+                               "ACDEFGHKLMNOPQRSTUVWXYZ\0"
+                               "ACEFGILOPRUZ\0"
+                               "M\0"
+                               "AEFGHKLMNRSTWY\0"
+                               "A\0"
+                               "EOSUW\0"
+                               "ABCDEGHIJKLMNORSTVXYZ\0"
+                               "ACDFGHJKLMNORTVWZ\0"
+                               "AGMNSYZ\0"
+                               "ACEGINU\0"
+                               "FS\0"
+                               "K\0"
+                               "ET\0"
+                               "AMW\0";
+
+/* Adds a string without a search for it: a class can hold thousands of these. */
+static void rx_sequence(Rx *rx, RxClass *out, const uint32_t *points, size_t count) {
+  RxSet string = {0};
+  for (size_t i = 0; i < count; i++) {
+    rx_string_point(rx, &string, points[i]);
+  }
+  rx_string_add(rx, out, string);
+}
+
+/* Adds the emoji that ITEM of rx_joined_emoji stands for. POINTS holds COUNT points so
+ * far, with FIRST as their skin tone. */
+static void rx_joined(Rx *rx, RxClass *out, const uint32_t *item, uint32_t *points,
+                      size_t count, uint32_t first) {
+  while (*item > 5) {
+    points[count++] = *item++;
+  }
+  if (!*item) {
+    rx_sequence(rx, out, points, count);
+    return;
+  }
+  for (uint32_t tone = 0x1f3fb; tone <= 0x1f3ff; tone++) {
+    if (*item != 2 || tone != first) {
+      points[count] = tone;
+      rx_joined(rx, out, item + 1, points, count + 1, tone);
+    }
+  }
+  if (*item > 3) {
+    points[count] = 0xfe0f;
+    rx_joined(rx, out, item + 1, points, count + (*item == 5), first);
+  }
+}
+
+/* The points with one property and without others, both as escapes. */
+static void rx_emoji_set(Rx *rx, RxClass *out, const char *with, const char *without) {
+  RxClass others = {0};
+  rx_property_text(rx, out, with);
+  rx_class_expand(rx, out);
+  rx_property_text(rx, &others, without);
+  rx_class_expand(rx, &others);
+  rx_set_combine(rx, &out->set, &others.set, 2);
+  rx_class_free(&others);
+}
+
+/* Adds the strings of the property NAME to OUT. Zero when it has none. */
+static int rx_sequences(Rx *rx, const char *name, RxClass *out) {
+  if (!strcmp(name, "Emoji_Keycap_Sequence")) {
+    for (const char *key = "#*0123456789"; *key; key++) {
+      uint32_t points[] = {(unsigned char)*key, 0xfe0f, 0x20e3};
+      rx_sequence(rx, out, points, 3);
+    }
+  } else if (!strcmp(name, "RGI_Emoji_Flag_Sequence")) {
+    const char *second = rx_flags;
+    for (uint32_t first = 0; first < 26; first++, second++) {
+      for (; *second; second++) {
+        uint32_t points[] = {0x1f1e6 + first, 0x1f1e6 + (uint32_t)(*second - 'A')};
+        rx_sequence(rx, out, points, 2);
+      }
+    }
+  } else if (!strcmp(name, "RGI_Emoji_Tag_Sequence")) {
+    static const char *const regions[] = {"gbeng", "gbsct", "gbwls"};
+    for (size_t i = 0; i < 3; i++) {
+      uint32_t points[7] = {0x1f3f4};
+      for (size_t j = 0; j < 5; j++) {
+        points[j + 1] = 0xe0000 + (uint32_t)regions[i][j];
+      }
+      points[6] = 0xe007f;
+      rx_sequence(rx, out, points, 7);
+    }
+  } else if (!strcmp(name, "RGI_Emoji_Modifier_Sequence")) {
+    RxClass bases = {0};
+    rx_property_text(rx, &bases, "\\p{EBase}");
+    rx_class_expand(rx, &bases);
+    for (size_t i = 0; i < bases.set.count; i++) {
+      for (uint32_t base = bases.set.range[2 * i]; base <= bases.set.range[2 * i + 1];
+           base++) {
+        for (uint32_t tone = 0x1f3fb; tone <= 0x1f3ff; tone++) {
+          uint32_t points[] = {base, tone};
+          rx_sequence(rx, out, points, 2);
+        }
+      }
+    }
+    rx_class_free(&bases);
+  } else if (!strcmp(name, "RGI_Emoji_ZWJ_Sequence")) {
+    uint32_t points[16];
+    size_t size = sizeof rx_joined_emoji / sizeof *rx_joined_emoji;
+    for (size_t i = 0; i < size; i++) {
+      rx_joined(rx, out, rx_joined_emoji + i, points, 0, 0);
+      while (rx_joined_emoji[i]) {
+        i++;
+      }
+    }
+  } else if (!strcmp(name, "Basic_Emoji")) {
+    /* An emoji that is text by default needs U+FE0F. */
+    RxClass shown = {0}, text = {0};
+    rx_emoji_set(rx, &shown, "\\p{EPres}", "\\p{RI}");
+    rx_emoji_set(rx, &text, "\\p{Emoji}", "\\p{EPres}\\p{RI}#*0-9");
+    rx_set_combine(rx, &out->set, &shown.set, 0);
+    for (size_t i = 0; i < text.set.count; i++) {
+      for (uint32_t point = text.set.range[2 * i]; point <= text.set.range[2 * i + 1];
+           point++) {
+        uint32_t points[] = {point, 0xfe0f};
+        rx_sequence(rx, out, points, 2);
+      }
+    }
+    rx_class_free(&shown);
+    rx_class_free(&text);
+  } else if (!strcmp(name, "RGI_Emoji")) {
+    static const char *const parts[] = {"Basic_Emoji",
+                                        "Emoji_Keycap_Sequence",
+                                        "RGI_Emoji_Flag_Sequence",
+                                        "RGI_Emoji_Modifier_Sequence",
+                                        "RGI_Emoji_Tag_Sequence",
+                                        "RGI_Emoji_ZWJ_Sequence"};
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+      rx_sequences(rx, parts[i], out);
+    }
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
 /* Reads "{Name}" or "{Name=Value}" after \p or \P into OUT. */
 static void rx_property(Rx *rx, int negated, RxClass *out) {
   char name[64], escape[80];
@@ -831,6 +1069,9 @@ static void rx_property(Rx *rx, int negated, RxClass *out) {
   name[length] = 0;
   if (!rx_take(rx, '}') || !length) {
     rx_fail(rx, "invalid property name");
+    return;
+  }
+  if ((rx->mode & RX_SETS) && !negated && rx_sequences(rx, name, out)) {
     return;
   }
   RxClass one = {0};
@@ -912,67 +1153,6 @@ static void rx_property(Rx *rx, int negated, RxClass *out) {
 }
 
 /* ---- Classes ---- */
-
-/* A string keeps its points in order; adding never joins them. */
-static void rx_string_point(Rx *rx, RxSet *string, uint32_t point) {
-  string->range = rx_grow(rx, string->range, string->count, &string->capacity,
-                          2 * sizeof(uint32_t));
-  if (string->count < string->capacity) {
-    string->range[string->count++] = point;
-  }
-}
-
-static uint32_t rx_fold(Rx *rx, uint32_t point) {
-  if (!(rx->mode & RX_IGNORE)) {
-    return point;
-  }
-  if (point < 128 && !rx_among(point, "kKsS")) {
-    return point >= 'A' && point <= 'Z' ? point + 32 : point;
-  }
-  RxSet one = {0};
-  rx_set_push(rx, &one, point, point);
-  rx_close_case(rx, &one);
-  uint32_t least = one.count ? one.range[0] : point;
-  free(one.range);
-  return least;
-}
-
-static int rx_string_same(Rx *rx, const RxSet *a, const RxSet *b) {
-  if (a->count != b->count) {
-    return 0;
-  }
-  for (size_t i = 0; i < a->count; i++) {
-    if (a->range[i] != b->range[i] &&
-        rx_fold(rx, a->range[i]) != rx_fold(rx, b->range[i])) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
-static int rx_string_in(Rx *rx, const RxClass *value, const RxSet *string) {
-  for (size_t i = 0; i < value->string_count; i++) {
-    if (rx_string_same(rx, &value->strings[i], string)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/* Takes over STRING. A string of one point is an ordinary member. */
-static void rx_string(Rx *rx, RxClass *value, RxSet string) {
-  if (string.count == 1) {
-    rx_set_add(rx, &value->set, string.range[0], string.range[0]);
-  } else if (!rx_string_in(rx, value, &string)) {
-    value->strings = rx_grow(rx, value->strings, value->string_count,
-                             &value->string_capacity, sizeof *value->strings);
-    if (value->string_count < value->string_capacity) {
-      value->strings[value->string_count++] = string;
-      return;
-    }
-  }
-  free(string.range);
-}
 
 /* \q{a|bc} after "\q". */
 static void rx_strings(Rx *rx, RxClass *out) {
@@ -1174,10 +1354,60 @@ static void rx_class_body(Rx *rx, RxClass *out, int depth) {
   }
 }
 
+/* Matches one member of VALUE and gives whether that can be the empty string. */
+static int rx_class_match(Rx *rx, RxClass *value, int negated) {
+  int empty = 0;
+  if (value->string_count) {
+    rx_emit(rx, "(?:");
+    int any = 0;
+    /* Longer strings first; the set stands for all strings of one point. */
+    for (;;) {
+      size_t best = value->string_count;
+      for (size_t i = 0; i < value->string_count; i++) {
+        if (value->strings[i].count &&
+            (best == value->string_count ||
+             value->strings[i].count > value->strings[best].count)) {
+          best = i;
+        }
+        empty |= !value->strings[i].count && !any;
+      }
+      if (best == value->string_count) {
+        break;
+      }
+      if (any++) {
+        rx_unit(rx, '|');
+      }
+      for (size_t i = 0; i < value->strings[best].count; i++) {
+        uint32_t range[] = {value->strings[best].range[i],
+                            value->strings[best].range[i]};
+        RxSet one = {range, 1, 1};
+        if (rx_surrogate(range[0]) || range[0] == 0xfffd) {
+          rx_class(rx, &one, NULL, 0, 0);
+        } else {
+          rx_point(rx, range[0]);
+        }
+      }
+      value->strings[best].count = 0;
+    }
+    if (value->set.count || value->property_length) {
+      if (any++) {
+        rx_unit(rx, '|');
+      }
+      rx_class(rx, &value->set, value->properties, value->property_length, 0);
+    }
+    if (empty && any) {
+      rx_unit(rx, '|');
+    }
+    rx_unit(rx, ')');
+  } else {
+    rx_class(rx, &value->set, value->properties, value->property_length, negated);
+  }
+  return empty;
+}
+
 /* Gives whether it can match nothing, as a string of a v class. STRINGS tells whether
  * it can match more than one character. */
 static int rx_class_atom(Rx *rx, int *strings) {
-  int empty = 0;
   RxClass value = {0};
   int negated = rx_take(rx, '^');
   rx_class_body(rx, &value, 0);
@@ -1189,50 +1419,7 @@ static int rx_class_atom(Rx *rx, int *strings) {
     rx_fail(rx, "negated character class may contain strings");
   }
   *strings = value.string_count != 0;
-  if (value.string_count) {
-    rx_emit(rx, "(?:");
-    int any = 0;
-    /* Longer strings first; the set stands for all strings of one point. */
-    for (;;) {
-      size_t best = value.string_count;
-      for (size_t i = 0; i < value.string_count; i++) {
-        if (value.strings[i].count &&
-            (best == value.string_count ||
-             value.strings[i].count > value.strings[best].count)) {
-          best = i;
-        }
-        empty |= !value.strings[i].count && !any;
-      }
-      if (best == value.string_count) {
-        break;
-      }
-      if (any++) {
-        rx_unit(rx, '|');
-      }
-      for (size_t i = 0; i < value.strings[best].count; i++) {
-        uint32_t range[] = {value.strings[best].range[i], value.strings[best].range[i]};
-        RxSet one = {range, 1, 1};
-        if (rx_surrogate(range[0]) || range[0] == 0xfffd) {
-          rx_class(rx, &one, NULL, 0, 0);
-        } else {
-          rx_point(rx, range[0]);
-        }
-      }
-      value.strings[best].count = 0;
-    }
-    if (value.set.count || value.property_length) {
-      if (any++) {
-        rx_unit(rx, '|');
-      }
-      rx_class(rx, &value.set, value.properties, value.property_length, 0);
-    }
-    if (empty && any) {
-      rx_unit(rx, '|');
-    }
-    rx_unit(rx, ')');
-  } else {
-    rx_class(rx, &value.set, value.properties, value.property_length, negated);
-  }
+  int empty = rx_class_match(rx, &value, negated);
   rx_class_free(&value);
   return empty;
 }
@@ -1794,7 +1981,7 @@ static int rx_escape(Rx *rx) {
     rx->at++;
     rx_property(rx, c == 'P', &value);
     if (!rx->error) {
-      rx_class(rx, &value.set, value.properties, value.property_length, 0);
+      rx_class_match(rx, &value, 0);
     }
     rx_class_free(&value);
     return 1;
@@ -1992,6 +2179,7 @@ static void rx_free(Rx *rx) {
   free(rx->group);
   free(rx->parent);
   free(rx->closed);
+  free(rx->cased.range);
 }
 
 /* Whether the engine numbers the program's groups otherwise. */

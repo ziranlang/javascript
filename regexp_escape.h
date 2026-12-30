@@ -36,6 +36,10 @@ static size_t js_regexp_escape_units(const uint16_t *input, size_t count,
   for (size_t i = 0; i < count; i++) {
     unsigned c = input[i];
     if (source && c == '\\' && i + 1 < count) {
+      unsigned next = input[i + 1];
+      if (next == '\n' || next == '\r' || next == 0x2028 || next == 0x2029) {
+        continue; /* The line end becomes an escape of its own. */
+      }
       js_regexp_emit_unit(output, &length, c);
       js_regexp_emit_unit(output, &length, input[++i]);
       continue;

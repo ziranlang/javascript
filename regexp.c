@@ -406,25 +406,38 @@ static Value regexp_split(Value unused, Value args) {
   return rx_split(pattern, subject(args), zx_get(args, 2));
 }
 
-static Value getter_state(Value pattern) {
+/* A method borrowed across realms still throws its own TypeError. */
+static void realm_error(Value prototype, const char *message) {
+  Value error = zxv_type_error(zx(message));
+  zxv_set_prototype(error, prototype);
+  zxv_throw(error);
+}
+
+/* What the getters of a realm have: its prototypes of patterns and of a TypeError. */
+static Value getter_realm(void) {
+  return zx_list(regexp_prototype, zx_get(ENGINE_TYPE_ERROR, "prototype"));
+}
+
+static Value getter_state(Value realm, Value pattern) {
   Value state = regexp_state(pattern);
-  if (zxv_same(state, zx_undefined()) && !zxv_same(pattern, regexp_prototype)) {
-    type_error("RegExp.prototype getter called on an object that is not a RegExp");
+  if (zxv_same(state, zx_undefined()) && !zxv_same(pattern, zx_get(realm, 0))) {
+    realm_error(zx_get(realm, 1),
+                "RegExp.prototype getter called on an object that is not a RegExp");
   }
   return state;
 }
 
-static Value regexp_source(Value unused, Value args) {
-  (void)unused;
-  Value state = getter_state(zx_get(args, 0));
+static Value regexp_source(Value realm, Value args) {
+  Value state = getter_state(realm, zx_get(args, 0));
   return zxv_same(state, zx_undefined()) ? zx("(?:)") : zx_get(state, SOURCE);
 }
 
-static Value regexp_flag(Value bit, Value args) {
-  Value state = getter_state(zx_get(args, 0));
+/* CONTEXT is [realm, bit of the flag]. */
+static Value regexp_flag(Value context, Value args) {
+  Value state = getter_state(zx_get(context, 0), zx_get(args, 0));
   return zxv_same(state, zx_undefined())
              ? state
-             : zx_bool((shape(state) & (int)zx_number(bit)) != 0);
+             : zx_bool((shape(state) & (int)zx_number(zx_get(context, 1))) != 0);
 }
 
 /* In the order of their letters. */
@@ -543,13 +556,6 @@ static Value create(Value input, Value flags, Value target, int called,
   return regexp_instance(state, prototype, owner, intrinsic);
 }
 
-/* A method borrowed across realms still throws its own TypeError. */
-static void compile_error(Value prototype, const char *message) {
-  Value error = zxv_type_error(zx(message));
-  zxv_set_prototype(error, prototype);
-  zxv_throw(error);
-}
-
 /* Annex B.2.4.1 uses the pattern's internal slots, never Symbol.match or
  * the public source and flags getters. State is shared by literals and the
  * pattern cache, so replace this receiver's state without editing it. */
@@ -557,13 +563,13 @@ static Value regexp_compile(Value realm, Value args) {
   Value owner = zx_get(realm, 0), error = zx_get(realm, 1);
   Value pattern = zx_get(args, 0), current = regexp_state(pattern);
   if (zxv_same(current, none()) || !zxv_same(zx_get(current, COMPILE_OWNER), owner)) {
-    compile_error(error, "RegExp.prototype.compile requires a RegExp of this realm");
+    realm_error(error, "RegExp.prototype.compile requires a RegExp of this realm");
   }
   Value input = zx_get(args, 1), flags = zx_get(args, 2);
   Value state = regexp_state(input);
   if (!zxv_same(state, none())) {
     if (!zxv_same(flags, none())) {
-      compile_error(error, "Cannot supply flags when compiling a RegExp");
+      realm_error(error, "Cannot supply flags when compiling a RegExp");
     }
   } else {
     Value source = zxv_same(input, none()) ? zx("") : to_text(input);
@@ -813,20 +819,21 @@ static void installTest(void) {
 
 static void installSource(void) {
   if (first_time(HAS_SOURCE)) {
-    define_getter(regexp_prototype, zx("source"),
-                  zxv_bind_receiver(regexp_source, none(), zx("get source"), zx(0)));
+    define_getter(
+        regexp_prototype, zx("source"),
+        zxv_bind_receiver(regexp_source, getter_realm(), zx("get source"), zx(0)));
   }
 }
 
 static void installFlags(void) {
   if (first_time(HAS_FLAGS)) {
     reads_flags = 1;
-    Value names = flag_names();
+    Value names = flag_names(), realm = getter_realm();
     for (int i = 0; i < 8; i++) {
       Value name = zx_get(names, i);
-      define_getter(
-          regexp_prototype, name,
-          zxv_bind_receiver(regexp_flag, zx(1 << i), zx_join("get ", name), zx(0)));
+      define_getter(regexp_prototype, name,
+                    zxv_bind_receiver(regexp_flag, zx_list(realm, 1 << i),
+                                      zx_join("get ", name), zx(0)));
     }
     define_getter(regexp_prototype, zx("flags"),
                   zxv_bind_receiver(regexp_flags, none(), zx("get flags"), zx(0)));
@@ -909,7 +916,7 @@ static void installTranslator(void) {
  * accessor. Each realm has its own private match and TypeError prototype. */
 static Value legacy_receiver(Value store, Value args) {
   if (!zxv_same(zx_get(args, 0), zx_get(store, RX_CTOR))) {
-    compile_error(zx_get(store, RX_ERROR), "Invalid RegExp static property receiver");
+    realm_error(zx_get(store, RX_ERROR), "Invalid RegExp static property receiver");
   }
   return store;
 }
@@ -930,7 +937,7 @@ static Value legacy_get(Value context, Value args) {
     return zx_get(store, RX_INPUT);
   }
   if (zxv_same(offsets, zx_null())) {
-    compile_error(zx_get(store, RX_ERROR), "Invalidated RegExp match state");
+    realm_error(zx_get(store, RX_ERROR), "Invalidated RegExp match state");
   }
   if (zxv_same(offsets, none())) {
     return zx("");

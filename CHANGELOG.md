@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- `Reflect.construct` with a function of another realm gives `Intl` objects the prototype of that realm, and the getters of `RegExp` throw the `TypeError` of their own realm. `source` escapes a line end after a backslash once.
 - `Error.isError` is a property of `Error`, built-in functions list `length` before `name`, and disposing an async iterator calls its `return` without arguments.
 - `Intl.Locale` reports regional preferences, script direction, time zones and week settings. `Intl.DurationFormat` formats localized unit lists and digital clocks.
 - String searches reject positions that convert to BigInt and ignore extra arguments. Padding skips filler conversion when the text is already long enough.

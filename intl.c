@@ -599,7 +599,9 @@ static Value class_construct(Value context, Value call) {
   Value args = zx_get(call, 1), target = zx_get(call, 2);
   Value prototype = zxv_call3(engine_get, target, zx("prototype"), target);
   Value made = instance(kind, new_format(kind, argument(args, 0), argument(args, 1)));
-  if (object(prototype)) {
+  Value local = zx_get(prototypes, kind);
+  prototype = target_parent(target, prototype, class_names[kind], local);
+  if (!zxv_same(prototype, local)) {
     zxv_call2(engine_set_prototype, made, prototype);
   }
   return made;
@@ -1216,6 +1218,7 @@ static void installIntl(void) {
     Value proto = zx_object();
     zxv_append(prototypes, proto);
     if (kind < I_CLASSES) {
+      register_parent(class_names[kind], proto);
       tag_object(proto, tagKey, class_names[kind]);
       class_members(proto, kind);
       Value constructor = new_class(proto, kind);

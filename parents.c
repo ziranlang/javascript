@@ -192,11 +192,27 @@ static Value text_iterator(Value open, Value args) {
   return zxv_call_receiver(open, to_text(text), zx_array());
 }
 
+/* An old NAME of a method is the method with its present name. */
+static void same_method(Value it, Value name, Value present) {
+  Value old = zxv_call2(ENGINE_OWN, it, name);
+  if (!object(old)) {
+    return;
+  }
+  Value own = zxv_call2(ENGINE_OWN, it, present);
+  if (object(own)) {
+    hidden(it, name, zx_get(own, "value"));
+  } else {
+    fixed(zx_get(old, "value"), zx("name"), present);
+  }
+}
+
 static Value textParent(Value kind) {
   Value it = zxv_call1(ENGINE_OBJECT, zx("")),
         open = engine_function(KIND_TEXT_ITERATOR, zx("open"));
   hidden(it, zx("constructor"), zxv_builtin(2));
   add_methods(it, kind);
+  same_method(it, zx("trimLeft"), zx("trimStart"));
+  same_method(it, zx("trimRight"), zx("trimEnd"));
   hidden(it, symbol_key(zx("iterator")),
          zxv_bind_receiver(text_iterator, open, zx("[Symbol.iterator]"), zx(0)));
   return it;
@@ -413,9 +429,40 @@ static Value asyncGeneratorFunctionParent(Value kind) {
   return generator_functions(KIND_ASYNC_GENERATOR, zx("AsyncGeneratorFunction"));
 }
 
+/* What every generator does. A generator has functions of its own that do the work, so
+ * these look for them. An asynchronous one gives its errors to who waits for it. */
+static Value resume(Value way, Value args) {
+  Value it = zx_get(args, 0), name = zx_get(way, 0), parent = zx_get(way, 1);
+  Value next = object(it) ? zxv_get_prototype(it) : zx_null();
+  while (object(next) && !zxv_same(next, parent)) {
+    next = zxv_get_prototype(next);
+  }
+  Value own = object(next) ? zxv_call2(ENGINE_OWN, it, name) : zx_undefined();
+  Value function = object(own) ? zx_get(own, "value") : own;
+  if (callable(function)) {
+    return zxv_call1(function, zx_get(args, 1));
+  }
+  if (!zx_truth(zx_get(way, 2))) {
+    type_error("the receiver is not a generator");
+  }
+  Value result = zxv_awaitable_new();
+  zxv_awaitable_settle(result, zxv_type_error(zx("the receiver is not a generator")),
+                       1);
+  return result;
+}
+
+static void add_resume(Value it, int later) {
+  Value names = zx_list("next", "return", "throw");
+  for (int i = 0; i < 3; i++) {
+    Value name = zx_get(names, i), way = zx_list(name, it, zx(later));
+    hidden(it, name, zxv_bind_receiver(resume, way, name, zx(1)));
+  }
+}
+
 static Value generatorParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
+  add_resume(it, 0);
   tag(it, zx("Generator"));
   return it;
 }
@@ -423,6 +470,7 @@ static Value generatorParent(Value kind) {
 static Value asyncGeneratorParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
+  add_resume(it, 1);
   tag(it, zx("AsyncGenerator"));
   return it;
 }

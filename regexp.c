@@ -637,7 +637,8 @@ static Value operand_method(Value operand, const char *name) {
   if (nothing(method)) {
     return zx_undefined();
   }
-  if (!function(method)) {
+  /* document.all is the one host value that a program can call. */
+  if (!function(method) && zxv_value_type(method) != ZXV_USERDATA) {
     type_error("a pattern's symbol method is not callable");
   }
   return method;

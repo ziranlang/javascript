@@ -549,7 +549,8 @@ static void add_view_members(Value it, Value constructor, Value kind) {
     Value name = zx_get(methods, i), function = zx_get(methods, i + 2);
     if (zx_equal(name, "buffer") || zx_equal(name, "byteLength") ||
         zx_equal(name, "byteOffset") || zx_equal(name, "length") ||
-        zx_equal(name, "detached") || zx_equal(name, "growable") ||
+        zx_equal(name, "detached") || zx_equal(name, "immutable") ||
+        zx_equal(name, "growable") ||
         zx_equal(name, "resizable") || zx_equal(name, "maxByteLength")) {
       define_builtin_property(it, name, zx_props("get", function, "configurable", 1));
     } else if (!zx_equal(name, "construct") && !zx_equal(name, "kind")) {

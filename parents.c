@@ -159,16 +159,22 @@ static void add_parent_access(Value it) {
 static Value recordParent(Value kind) {
   (void)kind;
   Value it = zxv_object();
+  zxv_define_property(ENGINE_OBJECT, zx("prototype"), zx_props("value", it));
   bootstrap_hidden(it, zx("constructor"), ENGINE_OBJECT);
   add_parent_access(it);
   add_record_methods(it);
   return it;
 }
 
+static void link_builtin(Value it, Value constructor) {
+  define_builtin_property(constructor, zx("prototype"), zx_props("value", it));
+  hidden(it, zx("constructor"), constructor);
+}
+
 /* Lists and texts. */
 static Value listParent(Value kind) {
   Value it = zx_array();
-  hidden(it, zx("constructor"), zxv_builtin(112));
+  link_builtin(it, zxv_builtin(112));
   call(ENGINE_METHOD_DEFINE, zx(METHOD_VALUES), zx("values"), zx(0), zx_undefined());
   add_methods(it, kind);
   hidden(it, symbol_key(zx("iterator")), zx_get(it, "values"));
@@ -210,7 +216,7 @@ static void same_method(Value it, Value name, Value present) {
 static Value textParent(Value kind) {
   Value it = zxv_call1(ENGINE_OBJECT, zx("")),
         open = engine_function(KIND_TEXT_ITERATOR, zx("open"));
-  hidden(it, zx("constructor"), zxv_builtin(2));
+  link_builtin(it, zxv_builtin(2));
   add_methods(it, kind);
   same_method(it, zx("trimLeft"), zx("trimStart"));
   same_method(it, zx("trimRight"), zx("trimEnd"));
@@ -223,14 +229,14 @@ static Value textParent(Value kind) {
 static Value truthParent(Value kind) {
   (void)kind;
   Value it = zxv_call1(ENGINE_OBJECT, zx_bool(0));
-  hidden(it, zx("constructor"), zxv_builtin(177));
+  link_builtin(it, zxv_builtin(177));
   add_truth_methods(it);
   return it;
 }
 
 static Value numberParent(Value kind) {
   Value it = zxv_call1(ENGINE_OBJECT, zx(0));
-  hidden(it, zx("constructor"), zxv_builtin(32));
+  link_builtin(it, zxv_builtin(32));
   add_methods(it, kind);
   return it;
 }
@@ -485,7 +491,7 @@ static Value asyncGeneratorParent(Value kind) {
 static Value table_parent(Value kind, Value constructor, Value name, int core,
                           Value walk) {
   Value it = zxv_object();
-  hidden(it, zx("constructor"), constructor);
+  link_builtin(it, constructor);
   if (core) {
     call(ENGINE_METHOD_DEFINE, zx(core), walk, zx(0), zx_undefined());
   }
@@ -699,7 +705,7 @@ static Value stack_setter(Value unused, Value args) {
 
 static Value error_parent(Value constructor, Value name) {
   Value it = zxv_object();
-  hidden(it, zx("constructor"), constructor);
+  link_builtin(it, constructor);
   hidden(it, zx("name"), name);
   hidden(it, zx("message"), zx(""));
   return it;

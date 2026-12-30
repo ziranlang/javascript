@@ -323,10 +323,15 @@ static Value itemsParent(Value kind) {
   return it;
 }
 
-/* Functions. Source text can only be compiled by a host that brings a compiler. */
+/* Functions. Source text can only be compiled by a host that brings a compiler. The
+ * compiler marks sloppy functions, which do not know their caller. */
 static Value restricted(Value unused, Value args) {
   (void)unused;
-  (void)args;
+  Value function = receiver_of(args);
+  if (callable(function) &&
+      zx_truth(zxv_call2(ENGINE_STATE_GET, function, SHARED("SloppyFunctions")))) {
+    return zx_null();
+  }
   type_error("'caller', 'callee', and 'arguments' properties may not be accessed on "
              "strict mode functions or the arguments objects for calls to them");
   return zx_undefined();

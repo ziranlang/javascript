@@ -31,8 +31,7 @@ static Value numberOperands(Value receiver, Value args, Value method) {
 static Value textOperand(Value receiver, Value args, Value method) {
   receiver = to_text(receiver);
   Value search = to_text(zx_get(args, 0));
-  return zxv_call_this(method, receiver,
-                       zx_list(search, to_position(zx_get(args, 1))));
+  return zxv_call_this(method, receiver, zx_list(search, to_position(zx_get(args, 1))));
 }
 
 /* A search for a part refuses a pattern, which would never be found as text. */
@@ -88,8 +87,9 @@ static Value languageOperand(Value receiver, Value args, Value method) {
   if (type == ZXV_NULL) {
     zxv_throw(zxv_type_error(zx("Cannot convert undefined or null to object")));
   }
+  Value key = zx_call(zx_import("./temporal-state.c", "localeKey"));
   if (type == ZXV_OBJECT &&
-      zx_equal(zxv_call1(ENGINE_STATE_NAME, tags), "Intl.Locale")) {
+      zxv_value_type(zxv_call2(ENGINE_STATE_GET, tags, key)) == ZXV_ARRAY) {
     tags = zx_list(tags);
     count = 1;
   } else if (type == ZXV_OBJECT || type == ZXV_ARRAY || type == ZXV_USERDATA) {

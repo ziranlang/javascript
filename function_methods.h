@@ -70,7 +70,7 @@ static Value function_bind(Value unused, Value args) {
 }
 
 /* NativeFunction syntax: the engine keeps no source text of functions. A
- * name that is no property name, such as a bound function's, is left out. */
+ * name that is no property name, such as a bound function's or #name, is left out. */
 static Value function_string(Value unused, Value args) {
   (void)unused;
   Value target =
@@ -78,7 +78,8 @@ static Value function_string(Value unused, Value args) {
                               "Function");
   Value name = zxv_call3(engine_get, target, zx("name"), target);
   Value text = zx("function ");
-  if (zxv_is_string(name) && zxv_find(name, zx(" "), 0) < 0) {
+  if (zxv_is_string(name) && zxv_find(name, zx(" "), 0) < 0 &&
+      zxv_find(name, zx("#"), 0) != 0) {
     text = zxv_concat(text, name);
   }
   return zxv_concat(text, zx("() { [native code] }"));

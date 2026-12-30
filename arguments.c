@@ -2,6 +2,7 @@
 #include <zx.h>
 #include "common.h"
 #include "builtins.h"
+#include "restricted.h"
 
 static Value denied, iterator_key, key, linked;
 
@@ -192,7 +193,8 @@ static Value linkedArguments(Value list, Value links, Value callee) {
 
 static void zx_module_init(void) {
   key = zxv_object();
-  denied = zxv_bind_receiver(restricted, zx_undefined(), zx(""), zx(0));
+  denied =
+      frozen_function(zxv_bind_receiver(restricted, zx_undefined(), zx(""), zx(0)));
   iterator_key = WELL_KNOWN("iterator");
   zxv_export("argumentsObject", zxv_callback(argumentsObject));
   zxv_export("linkedArguments", zxv_callback(linkedArguments));

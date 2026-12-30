@@ -8,6 +8,7 @@
 #include <zx.h>
 
 #include "common.h"
+#include "restricted.h"
 #include "number.h"
 
 #include "engine.h"
@@ -389,7 +390,7 @@ static Value functionParent(Value kind) {
   Value it = zxv_bind_receiver(nothing, none, zx(""), zx(0));
   Value compile = engine_function((int)zx_number(kind), zx("compile"));
   hidden(it, zx("constructor"), function_maker(it, compile, zx("Function")));
-  Value deny = zxv_bind_receiver(restricted, none, zx(""), zx(0));
+  Value deny = frozen_function(zxv_bind_receiver(restricted, none, zx(""), zx(0)));
   define_builtin_property(it, zx("caller"),
                           zx_props("get", deny, "set", deny, "configurable", 1));
   define_builtin_property(it, zx("arguments"),

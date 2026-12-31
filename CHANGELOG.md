@@ -55,7 +55,7 @@
 - `JSON.stringify` reports cycles as `TypeError` even at its 512-container limit.
 - Own legacy object accessor definition and lookup in the portable Object adapter.
 - `JSON.stringify` raises an error for bytes that are not text instead of writing other characters.
-- Build Reflect argument lists faster and preserve receivers and property keys.
+- Build Reflect argument lists faster and preserve receivers and property keys. Properties named by text skip the key conversion.
 - Proxy traps, invariants and revocation share descriptor checks with Reflect. Revocation affects `Array.isArray` and releases the proxy reference.
 - JSON supports revivers with source context, replacers, raw JSON and UTF-16 quoting.
 - Seed `Math.random` on first use. Other Math methods need no host entropy.

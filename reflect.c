@@ -181,6 +181,11 @@ static Value direct_has(Value method, Value target, Value name) {
 }
 
 static Value direct_set(Value method, Value target, Value name, Value value) {
+  /* Assignments to an ordinary object by name are the common case. */
+  if (zxv_same(method, original_set) && zxv_value_type(target) == ZXV_OBJECT &&
+      zxv_is_string(name)) {
+    return zx_bool(zx_truth(zxv_invoke(engine_set, target, name, value, target)));
+  }
   return zxv_same(method, original_set)
              ? set(target, name, value, target)
              : replaced(method, zx_list(target, name, value));

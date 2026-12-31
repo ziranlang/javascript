@@ -8,6 +8,9 @@ static Value object_constructor;
 static Value object_descriptor;
 
 static Value property_key(Value input) {
+  if (zxv_is_string(input)) {
+    return input;
+  }
   Value key = to_primitive(input, primitive_key, 1);
   if (zxv_value_type(key) == ZXV_USERDATA &&
       zx_equal(zxv_userdata_class(key), "Symbol")) {

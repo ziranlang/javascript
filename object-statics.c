@@ -15,23 +15,37 @@ static void add(Value method, const char *text, double length) {
   }
 }
 
-static void installObjectStatics(void) {
+/* Dynamically read methods use the same public view as direct calls. */
+static Value container_view;
+
+static Value enumerate(Value method, Value args) {
+  return zxv_call1(method, zxv_call1(container_view, zx_get(args, 0)));
+}
+
+static Value enumeration(Value method) {
+  return zxv_value_type(container_view) == ZXV_FUNCTION
+             ? zxv_bind_method(enumerate, method)
+             : method;
+}
+
+static void installObjectStatics(Value view) {
   static int done;
   if (done) {
     return;
   }
+  container_view = view;
   add(zxv_builtin(143), "assign", 2);
   add(zxv_builtin(147), "create", 2);
   add(zxv_builtin(148), "defineProperty", 3);
-  add(zxv_builtin(138), "entries", 1);
+  add(enumeration(zxv_builtin(138)), "entries", 1);
   add(zxv_builtin(150), "freeze", 1);
   add(zxv_builtin(145), "getOwnPropertyDescriptor", 2);
   add(zxv_builtin(103), "getPrototypeOf", 1);
   add(zxv_builtin(153), "isExtensible", 1);
-  add(zxv_builtin(21), "keys", 1);
+  add(enumeration(zxv_builtin(21)), "keys", 1);
   add(zxv_builtin(152), "preventExtensions", 1);
   add(zxv_builtin(156), "setPrototypeOf", 2);
-  add(zxv_builtin(136), "values", 1);
+  add(enumeration(zxv_builtin(136)), "values", 1);
   done = 1;
 }
 

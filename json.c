@@ -10,7 +10,8 @@ static Value namespace_value, primitive_key, raw_values, raw_get, raw_set;
 static Value syntax_error, freeze_object, number_value, string_value;
 static Value boolean_value, bigint_value;
 static Value bare; /* an empty array, to ask what plain values inherit */
-static int installed, raw_made;
+static int installed, raw_made, has_view;
+static Value container_view;
 
 /* The format's numbers for the kinds of boxed values. */
 enum { BOXED_STRING = 2, BOXED_NUMBER = 32, BOXED_BIGINT = 114, BOXED_BOOLEAN = 177 };
@@ -177,7 +178,7 @@ enum { DEPTH = 512, FRAMES = 12 };
 
 typedef struct Frame {
   struct Frame *outer;
-  Value value, keys;
+  Value origin, value, keys;
   double length, at;
   int array, plain, count;
 } Frame;
@@ -525,7 +526,7 @@ static void open_container(Writer *w, Frame *frame, Frame *outer, Value value,
   /* A reference to an ancestor is a cycle, not a new container. Check it
    * before charging a level, including when all 512 levels are occupied. */
   for (Frame *open = outer; open; open = open->outer) {
-    if (zxv_same(open->value, value)) {
+    if (zxv_same(open->origin, value)) {
       type_error("cyclic JSON value");
     }
   }
@@ -533,6 +534,12 @@ static void open_container(Writer *w, Frame *frame, Frame *outer, Value value,
     zxv_throw(zxv_range_error(zx("JSON nesting exceeds 512")));
   }
   frame->outer = outer;
+  /* Compare original identities above, even when the supplying module
+   * exposes a fresh enumerable view of the same container on each visit. */
+  frame->origin = value;
+  if (has_view) {
+    value = zxv_call1(container_view, value);
+  }
   frame->value = value;
   frame->array = zxv_is_array(value);
   /* A plain array takes numbers; anything else sees the name as text. */
@@ -674,7 +681,7 @@ static Value stringify_each(Value args) {
       w.gap_size = (int)size;
     }
     free(bytes);
-    if (w.gap_size && !w.replaced && !zxv_is_array(w.keys) &&
+    if (!has_view && w.gap_size && !w.replaced && !zxv_is_array(w.keys) &&
         tree_stringify(zx_get(args, 0), w.gap_bytes, w.gap_size, &text)) {
       return text;
     }
@@ -702,7 +709,7 @@ static Value stringify(Value unused, Value args) {
   (void)unused;
   Value text;
   double given = zxv_length(args);
-  if ((given < 2 || zxv_same(zx_get(args, 1), zx_undefined())) &&
+  if (!has_view && (given < 2 || zxv_same(zx_get(args, 1), zx_undefined())) &&
       (given < 3 || zxv_same(zx_get(args, 2), zx_undefined())) &&
       tree_stringify(zx_get(args, 0), "", 0, &text)) {
     return text;
@@ -710,7 +717,11 @@ static Value stringify(Value unused, Value args) {
   return stringify_each(args);
 }
 
-static void installJSON(void) {
+static void installJSON(Value view) {
+  if (zxv_value_type(view) == ZXV_FUNCTION) {
+    container_view = view;
+    has_view = 1;
+  }
   if (installed) {
     return;
   }

@@ -22,10 +22,16 @@ static Value enumerate(Value method, Value args) {
   return zxv_call1(method, zxv_call1(container_view, zx_get(args, 0)));
 }
 
-static Value enumeration(Value method) {
-  return zxv_value_type(container_view) == ZXV_FUNCTION
-             ? zxv_bind_method(enumerate, method)
-             : method;
+static void enumeration(Value method, const char *text) {
+  if (zxv_value_type(container_view) != ZXV_FUNCTION) {
+    add(method, text, 1);
+    return;
+  }
+  /* A realm may already supply its intrinsic. Keep user replacements intact. */
+  Value name = zx(text), own = zxv_call2(ENGINE_OWN, ENGINE_OBJECT, name);
+  if (zxv_same(own, zx_undefined()) || zxv_same(zx_get(own, "value"), method)) {
+    define_method(ENGINE_OBJECT, text, 1, zxv_bind_method(enumerate, method));
+  }
 }
 
 static void installObjectStatics(Value view) {
@@ -37,15 +43,15 @@ static void installObjectStatics(Value view) {
   add(zxv_builtin(143), "assign", 2);
   add(zxv_builtin(147), "create", 2);
   add(zxv_builtin(148), "defineProperty", 3);
-  add(enumeration(zxv_builtin(138)), "entries", 1);
+  enumeration(zxv_builtin(138), "entries");
   add(zxv_builtin(150), "freeze", 1);
   add(zxv_builtin(145), "getOwnPropertyDescriptor", 2);
   add(zxv_builtin(103), "getPrototypeOf", 1);
   add(zxv_builtin(153), "isExtensible", 1);
-  add(enumeration(zxv_builtin(21)), "keys", 1);
+  enumeration(zxv_builtin(21), "keys");
   add(zxv_builtin(152), "preventExtensions", 1);
   add(zxv_builtin(156), "setPrototypeOf", 2);
-  add(enumeration(zxv_builtin(136)), "values", 1);
+  enumeration(zxv_builtin(136), "values");
   done = 1;
 }
 

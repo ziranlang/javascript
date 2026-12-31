@@ -4,10 +4,10 @@
   "license": "BSD-3-Clause",
   "description": "Portable ECMAScript compatibility policy for ZX programs.",
   "dependencies": {
-    "ziran/math": "9ab36370161d511d4400cc8d3ff391f614d20730",
-    "ziran/json": "5ecbc7dc85cf8103499cfb85d057f824db80e771",
-    "ziran/time": "c97dfb8af1be9c3ed0e207680228e358a8348f53",
-    "ziran/bytes": "e595aefbad501c9e89b75a71a11a1c70a6c44ef6"
+    "ziran/math": "fba162ecd0707995c06c8222fba235f1b01bcfc9",
+    "ziran/json": "35c64018132ec450a2301f9f6e45c5d8b4f98bc1",
+    "ziran/time": "877bc07a7693659942214881b757e405d991dcf8",
+    "ziran/bytes": "53b19cf7122cda334845e3905585fac5a3cb2de4"
   },
   "entries": {
     "date-fns": {
